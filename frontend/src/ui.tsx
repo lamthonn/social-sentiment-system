@@ -18,6 +18,7 @@ export const RUN_STATUS: Record<string, { color: string; label: string }> = {
 export const STEP_LABEL: Record<string, string> = {
   collect: 'Thu thập', clean: 'Làm sạch', datasets: 'Chuẩn bị dataset', 'train:sentiment': 'Huấn luyện – quan điểm',
   'train:emotion': 'Huấn luyện – cảm xúc', predict: 'Dự đoán', trends: 'Xu hướng', monitor: 'Giám sát',
+  assess: 'Chấm lại mô hình (kiểm định)', 'label-queue': 'Hàng đợi gán nhãn', simulate: 'Giả lập dữ liệu',
 }
 export const TASK_LABEL: Record<string, string> = { sentiment: 'Quan điểm 3 lớp (UIT-VSFC)', emotion: 'Cảm xúc 7 nhãn (UIT-VSMEC)' }
 

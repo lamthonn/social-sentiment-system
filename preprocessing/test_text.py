@@ -35,6 +35,11 @@ class CleanTextTest(unittest.TestCase):
         self.assertEqual(detect_lang("gia vang hom nay khong tang"), "vi")
         self.assertEqual(detect_lang("this video is amazing"), "other")
         self.assertEqual(detect_lang("ok"), "unk")
+        # không dấu, ít từ chức năng (trước đây bị gắn "other")
+        self.assertEqual(detect_lang("ung ho gia vang nha"), "vi")
+        self.assertEqual(detect_lang("ad oi truong dai hoc chat luong xung dang"), "vi")
+        self.assertEqual(detect_lang("so expensive, cannot believe it"), "other")
+        self.assertEqual(detect_lang("great video, thanks for sharing"), "other")
 
     def test_url_removed(self):
         self.assertEqual(clean_text("xem ở https://abc.vn/x?y=1 nhé").text, "xem ở nhé")

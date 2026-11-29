@@ -108,6 +108,14 @@ class ModelRun(Base):
     # "auto" = tự chọn theo F1-macro cao nhất (sẽ đổi khi có lần huấn luyện tốt hơn); tên người = chọn tay (giữ nguyên)
     selected_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # (Nam, T-34/T-29) F1-macro trên tập đánh giá miền MXH chung (data/datasets/social) - tiêu chí chọn mô hình (QD-12)
+    f1_social: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # JSON kết quả cổng kiểm định trước khi được chọn: {"passed": bool, "checks": {...}} (models/sentiment/validate.py)
+    validation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # SHA-256 manifest artifact (security/integrity.py) - lệch thì từ chối nạp
+    artifact_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # (Nam, T-34) số thứ tự phiên bản trong cùng (task, model_key); run_code = <task>-<model_key>-v<version>-<YYYYMMDD-HHMM>
+    version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Topic(Base):
@@ -200,3 +208,19 @@ class SchedulerState(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ModelSelection(Base):
+    """(Nam, T-34) Lịch sử đổi mô hình đang dùng cho một task: ai/khi nào/từ phiên bản nào sang phiên bản nào.
+    mode: "auto" (tự chọn theo QD-12) hoặc "manual" (quản trị ghim); by = "auto" hoặc tên người."""
+    __tablename__ = "model_selections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task: Mapped[str] = mapped_column(String(32), index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("model_runs.id"))
+    run_code: Mapped[str] = mapped_column(String(96))
+    previous_run_code: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    mode: Mapped[str] = mapped_column(String(16))
+    by: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

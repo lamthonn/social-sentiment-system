@@ -1,0 +1,341 @@
+{
+  "name": "e2e_eval",
+  "title": "Đánh giá cả chuỗi trên luồng bình luận giả lập (lọc, dự đoán, xu hướng, bảo mật)",
+  "question": "CH2/CH4: hệ thống chạy từ thu thập tới xu hướng có cho kết quả đúng và an toàn khi có dữ liệu MXH không?",
+  "description": "Luồng 1501 bình luận / 21 ngày, 6 chủ đề cài sẵn kiểu xu hướng, ghi vào raw_posts (platform='sim') qua đúng hợp đồng của collector (băm tác giả, mã hóa nội dung), rồi chạy clean -> predict -> trends -> monitor.",
+  "tables": [
+    {
+      "title": "Lọc dữ liệu (bước clean)",
+      "columns": [
+        "Bộ lọc",
+        "Số bài thật sự thuộc loại",
+        "Số bài bị gắn cờ",
+        "Precision",
+        "Recall"
+      ],
+      "rows": [
+        [
+          "Spam",
+          55,
+          44,
+          1.0,
+          0.8
+        ],
+        [
+          "Không phải tiếng Việt",
+          27,
+          27,
+          0.8519,
+          0.8519
+        ],
+        [
+          "Bài trùng",
+          27,
+          22,
+          0.8182,
+          0.6667
+        ]
+      ]
+    },
+    {
+      "title": "Dự đoán so với nhãn gold (mô hình đang chọn)",
+      "columns": [
+        "Bài toán",
+        "Mô hình",
+        "Dữ liệu huấn luyện",
+        "Số bài",
+        "Độ phủ",
+        "Accuracy",
+        "F1-macro"
+      ],
+      "rows": [
+        [
+          "sentiment",
+          "ViSoBERT (uitnlp/visobert)",
+          "vsfc+social",
+          1387,
+          0.9964,
+          0.894,
+          0.8932
+        ],
+        [
+          "emotion",
+          "Kết hợp: TF-IDF + Logistic Regression + PhoBERT-base-v2",
+          "vsmec+social",
+          1387,
+          0.9964,
+          0.8745,
+          0.8634
+        ]
+      ]
+    },
+    {
+      "title": "Accuracy theo loại nhiễu trên luồng",
+      "columns": [
+        "Bài toán",
+        "Loại nhiễu",
+        "Số bài",
+        "Accuracy"
+      ],
+      "rows": [
+        [
+          "sentiment",
+          "clean",
+          366,
+          0.9044
+        ],
+        [
+          "sentiment",
+          "teencode",
+          336,
+          0.9018
+        ],
+        [
+          "sentiment",
+          "teencode_hard",
+          140,
+          0.8786
+        ],
+        [
+          "sentiment",
+          "no_diacritics",
+          182,
+          0.8516
+        ],
+        [
+          "sentiment",
+          "emoji",
+          568,
+          0.912
+        ],
+        [
+          "sentiment",
+          "sarcasm",
+          26,
+          0.6154
+        ],
+        [
+          "sentiment",
+          "pii",
+          59,
+          0.8475
+        ],
+        [
+          "emotion",
+          "clean",
+          366,
+          0.929
+        ],
+        [
+          "emotion",
+          "teencode",
+          336,
+          0.8839
+        ],
+        [
+          "emotion",
+          "teencode_hard",
+          140,
+          0.9071
+        ],
+        [
+          "emotion",
+          "no_diacritics",
+          182,
+          0.6758
+        ],
+        [
+          "emotion",
+          "emoji",
+          568,
+          0.8856
+        ],
+        [
+          "emotion",
+          "sarcasm",
+          26,
+          0.1923
+        ],
+        [
+          "emotion",
+          "pii",
+          59,
+          0.7966
+        ]
+      ]
+    },
+    {
+      "title": "Xu hướng phát hiện so với kiểu đã cài (T-42)",
+      "columns": [
+        "Chủ đề",
+        "Đã cài",
+        "Phát hiện (đa số)",
+        "Số chủ đề con",
+        "Số bài",
+        "Tỉ lệ bài có nhãn đúng",
+        "Chiều cảm xúc đã cài",
+        "Chiều cảm xúc phát hiện"
+      ],
+      "rows": [
+        [
+          "giá vàng",
+          "Đang tăng",
+          "Đang tăng",
+          5,
+          211,
+          1.0,
+          "Ổn định",
+          "Ổn định"
+        ],
+        [
+          "giá xăng",
+          "Đang giảm",
+          "Đang giảm",
+          8,
+          382,
+          0.8403,
+          "Ổn định",
+          "Chưa đủ dữ liệu"
+        ],
+        [
+          "đội tuyển bóng đá",
+          "Ổn định",
+          "Ổn định",
+          6,
+          255,
+          0.851,
+          "Ổn định",
+          "Tích cực hóa"
+        ],
+        [
+          "bão lũ miền Trung",
+          "Mới nổi",
+          "Đang tăng",
+          2,
+          83,
+          0.4458,
+          "Ổn định",
+          "Chưa đủ dữ liệu"
+        ],
+        [
+          "điện thoại mới",
+          "Ổn định",
+          "Đang tăng",
+          6,
+          259,
+          0.3282,
+          "Ổn định",
+          "Ổn định"
+        ],
+        [
+          "học phí đại học",
+          "Đang tăng",
+          "Đang tăng",
+          5,
+          220,
+          0.8818,
+          "Tiêu cực hóa",
+          "Tiêu cực hóa"
+        ]
+      ]
+    },
+    {
+      "title": "Kiểm tra bảo mật đầu cuối (T-35)",
+      "columns": [
+        "Kiểm tra",
+        "Kết quả",
+        "Đánh giá"
+      ],
+      "rows": [
+        [
+          "Nội dung gốc mã hóa khi lưu (T-28)",
+          "1501/1501 bản ghi có tiền tố enc1:",
+          "Đạt"
+        ],
+        [
+          "Không lưu định danh gốc (QD-02)",
+          "0 hash sai định dạng, 0 lọt ID gốc",
+          "Đạt"
+        ],
+        [
+          "Không lọt SĐT/email vào văn bản phân tích (T-43)",
+          "0/1501 bài còn SĐT/email",
+          "Đạt"
+        ],
+        [
+          "Artifact mô hình đang dùng toàn vẹn (T-29)",
+          "2/2 khớp mã băm trong CSDL",
+          "Đạt"
+        ],
+        [
+          "Artifact bị tráo (sửa 1 byte) bị từ chối nạp",
+          "bản sao của sentiment-visobert-v2-20261118-2308/model.safetensors",
+          "Đạt"
+        ],
+        [
+          "Phân quyền: Không đăng nhập gọi /analysis/posts",
+          "HTTP 401 (cần 401)",
+          "Đạt"
+        ],
+        [
+          "Phân quyền: Token giả mạo (sai chữ ký)",
+          "HTTP 401 (cần 401)",
+          "Đạt"
+        ],
+        [
+          "Phân quyền: viewer gọi /analysis/posts",
+          "HTTP 403 (cần 403)",
+          "Đạt"
+        ],
+        [
+          "Phân quyền: analyst gọi /posts (nội dung gốc)",
+          "HTTP 403 (cần 403)",
+          "Đạt"
+        ],
+        [
+          "Phân quyền: analyst gọi /users",
+          "HTTP 403 (cần 403)",
+          "Đạt"
+        ],
+        [
+          "Phân quyền: analyst chọn mô hình",
+          "HTTP 403 (cần 403)",
+          "Đạt"
+        ],
+        [
+          "analyst chỉ thấy văn bản đã che PII",
+          "0/20 bài trả kèm nội dung gốc",
+          "Đạt"
+        ]
+      ]
+    }
+  ],
+  "findings": [
+    "Bước làm sạch loại nhầm 5/1392 bình luận hợp lệ (0.4%); nhiều nhất ở nhóm: no_diacritics (4), clean (1), emoji (1).",
+    "Bộ lọc spam bắt được 80% spam: spam không kèm link/SĐT (VD 'freeship toàn quốc, order ngay') lọt qua vì luật hiện tại cần từ khóa quảng cáo + (URL hoặc PII).",
+    "sentiment: ViSoBERT (uitnlp/visobert) (vsfc+social) gán nhãn 1387 bình luận hợp lệ, accuracy 0.894, F1-macro 0.893; lớp yếu nhất: Trung tính (F1 0.847).",
+    "emotion: Kết hợp: TF-IDF + Logistic Regression + PhoBERT-base-v2 (vsmec+social) gán nhãn 1387 bình luận hợp lệ, accuracy 0.875, F1-macro 0.863; lớp yếu nhất: Ghê tởm (F1 0.720).",
+    "Xu hướng: đúng 4/6 chủ đề (nhãn theo đa số bài); 1065/1410 bài (75.5%) nằm trong chủ đề con có nhãn đúng kiểu đã cài.",
+    "Chiều cảm xúc: đúng 3/6 chủ đề (cài sẵn: 'học phí đại học' Tiêu cực hóa, còn lại Ổn định).",
+    "Bảo mật đầu cuối: 12/12 kiểm tra đạt.",
+    "LƯU Ý: luồng bình luận là dữ liệu GIẢ LẬP (pipeline/simulate.py), xu hướng được cài sẵn; số liệu kiểm chứng cơ chế của cả chuỗi, không phải kết quả trên dữ liệu thật."
+  ],
+  "created_at": "2026-11-23T19:48:31",
+  "env": {
+    "python": "3.14.7",
+    "platform": "Windows-11-10.0.22621-SP0",
+    "torch": "2.14.1+cu126",
+    "gpu": "NVIDIA GeForce GTX 1050 Ti"
+  },
+  "filtering_loss": {
+    "normal": 1392,
+    "dropped": 5,
+    "ratio": 0.0036,
+    "by_noise": {
+      "no_diacritics": 4,
+      "clean": 1,
+      "emoji": 1,
+      "label_noise": 1
+    }
+  }
+}

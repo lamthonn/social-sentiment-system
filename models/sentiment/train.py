@@ -7,12 +7,13 @@ Mô hình (model_key):
   tfidf-lr, tfidf-svm  - baseline cổ điển (M-01, M-02)
   visobert             - Transformer cho văn bản MXH tiếng Việt (M-10), fine-tune trên GPU nếu có
 
-Mỗi lần chạy lưu artifact vào data/models/<run_code>/ và một dòng vào bảng model_runs.
+Mỗi lần chạy lưu artifact vào data/models/<run_code>/ (run_code = <task>-<mô hình>-v<phiên bản>-<YYYYMMDD-HHMM>) và một dòng vào bảng model_runs.
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +40,7 @@ MODEL_NAMES = {
     "bilstm": "BiLSTM",
     "visobert": "ViSoBERT (uitnlp/visobert)",
     "phobert": "PhoBERT-base-v2 (vinai/phobert-base-v2)",
+    "ensemble": "Kết hợp (ensemble)",
 }
 HF_MODELS = {"visobert": "uitnlp/visobert", "phobert": "vinai/phobert-base-v2"}
 # cách đưa văn bản vào mô hình - lưu kèm artifact (pipeline_meta.json) để dự đoán xử lý giống lúc huấn luyện
@@ -68,9 +70,33 @@ def load_split(task: str, split: str) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
-def dataset_version(task: str) -> str:
-    meta = DATASETS_DIR / TASKS[task]["dataset"] / "meta.json"
-    return json.loads(meta.read_text(encoding="utf-8"))["version"] if meta.exists() else "unknown"
+def dataset_version(task: str, extra: str | None = None) -> str:
+    names = [TASKS[task]["dataset"]] + ([extra] if extra else [])
+    out = []
+    for name in names:
+        meta = DATASETS_DIR / name / "meta.json"
+        out.append(json.loads(meta.read_text(encoding="utf-8"))["version"] if meta.exists() else "unknown")
+    return "+".join(out)
+
+
+def load_data(task: str, extra: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """train, validation, test. extra="social": ghép thêm tập MXH (data/datasets/social) vào train/validation
+    để thích nghi miền; test giữ nguyên tập UIT -> F1-macro vẫn so được với các lần chạy cũ."""
+    train, val, test = (load_split(task, s) for s in ("train", "validation", "test"))
+    if extra:
+        if extra != "social":
+            raise ValueError(f"Không biết tập bổ sung {extra}")
+        d = DATASETS_DIR / "social"
+        if not (d / "train.parquet").exists():
+            raise FileNotFoundError(f"Chưa có {d} - chạy trước: python -m pipeline simulate (hoặc nhập nhãn thật T-16)")
+        add = [pd.read_parquet(d / f"{s}.parquet").rename(columns={task: "label"})[["clean_text", "label"]] for s in ("train", "validation")]
+        train = pd.concat([train[["clean_text", "label"]], add[0]], ignore_index=True)
+        val = pd.concat([val[["clean_text", "label"]], add[1]], ignore_index=True)
+    return train, val, test
+
+
+def dataset_name(task: str, extra: str | None) -> str:
+    return TASKS[task]["dataset"] + (f"+{extra}" if extra else "")
 
 
 def evaluate(y_true: list[str], y_pred: list[str], labels: list[str]) -> dict:
@@ -105,8 +131,8 @@ def _baseline_pipeline(kind: str, c: float):
     return Pipeline([("tfidf", feats), ("clf", clf)])
 
 
-def train_baseline(task: str, kind: str) -> dict:
-    train, val, test = (load_split(task, s) for s in ("train", "validation", "test"))
+def train_baseline(task: str, kind: str, extra: str | None = None) -> dict:
+    train, val, test = load_data(task, extra)
     labels = sorted(train["label"].unique().tolist())
     t0 = time.time()
     best = None
@@ -128,13 +154,13 @@ def train_baseline(task: str, kind: str) -> dict:
     joblib.dump(model, out / "model.joblib")
     params = {"C": c, "val_f1_macro": round(val_f1, 4), "features": "word 1-2gram + char_wb 2-5gram TF-IDF, emoji->từ",
               "class_weight": "balanced", "train_size": len(full), "test_size": len(test)}
-    return _record(task, kind, run_code, out, params, metrics, seconds)
+    return _record(task, kind, run_code, out, params, metrics, seconds, extra)
 
 
 # ===================== Transformer (ViSoBERT) =====================
 
 def train_transformer(task: str, kind: str = "visobert", epochs: int = 4, batch_size: int = 16,
-                      max_len: int = 128, lr: float = 2e-5, seed: int = 42) -> dict:
+                      max_len: int = 128, lr: float = 2e-5, seed: int = 42, extra: str | None = None) -> dict:
     import torch
     from torch.utils.data import DataLoader
     from transformers import AutoModelForSequenceClassification, get_linear_schedule_with_warmup
@@ -142,7 +168,7 @@ def train_transformer(task: str, kind: str = "visobert", epochs: int = 4, batch_
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    train, val, test = (load_split(task, s) for s in ("train", "validation", "test"))
+    train, val, test = load_data(task, extra)
     if INPUT_META[kind]["word_segment"]:
         for df in (train, val, test):
             df["clean_text"] = word_segment(df["clean_text"])
@@ -214,12 +240,13 @@ def train_transformer(task: str, kind: str = "visobert", epochs: int = 4, batch_
               "max_len": max_len, "lr": lr, "warmup": "10% linear", "seed": seed, "device": device,
               "gpu": torch.cuda.get_device_name(0) if device == "cuda" else "", "history": history,
               "train_size": len(train), "test_size": len(test)}
-    return _record(task, kind, run_code, out, params, metrics, seconds)
+    return _record(task, kind, run_code, out, params, metrics, seconds, extra)
 
 
 # ===================== BiLSTM =====================
 
-def train_bilstm(task: str, epochs: int = 10, batch_size: int = 64, max_len: int = 128, lr: float = 1e-3, seed: int = 42) -> dict:
+def train_bilstm(task: str, epochs: int = 10, batch_size: int = 64, max_len: int = 128, lr: float = 1e-3, seed: int = 42,
+                 extra: str | None = None) -> dict:
     import torch
 
     from models.sentiment import bilstm as B
@@ -227,7 +254,7 @@ def train_bilstm(task: str, epochs: int = 10, batch_size: int = 64, max_len: int
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    train, val, test = (load_split(task, s) for s in ("train", "validation", "test"))
+    train, val, test = load_data(task, extra)
     labels = sorted(train["label"].unique().tolist())
     lab2id = {lab: i for i, lab in enumerate(labels)}
     vocab = B.Vocab.build(train["clean_text"])
@@ -279,35 +306,65 @@ def train_bilstm(task: str, epochs: int = 10, batch_size: int = 64, max_len: int
     params = {**cfg, "vocab_size": len(vocab.itos), "epochs": epochs, "best_epoch": best_epoch, "batch_size": batch_size, "lr": lr,
               "class_weight": "nghịch tần suất", "embedding": "học từ đầu", "seed": seed, "device": device, "history": history,
               "train_size": len(train), "test_size": len(test)}
-    return _record(task, "bilstm", run_code, out, params, metrics, seconds)
+    return _record(task, "bilstm", run_code, out, params, metrics, seconds, extra)
 
 
 # ===================== Lưu kết quả =====================
 
+RUN_CODE_RE = re.compile(r"^(?P<task>[a-z]+)-(?P<kind>[a-z0-9-]+?)-v(?P<version>\d+)-(?P<ts>\d{8}-\d{4})$")
+
+
+def make_run_code(task: str, kind: str, version: int, when: datetime) -> str:
+    """Tên phiên bản = tên thư mục artifact: <loại bài toán>-<mô hình>-v<phiên bản>-<YYYYMMDD-HHMM>.
+    VD: sentiment-visobert-v3-20261118-2308. Phiên bản đếm riêng cho từng cặp (task, mô hình)."""
+    return f"{task}-{kind}-v{version}-{when:%Y%m%d-%H%M}"
+
+
+def next_version(task: str, kind: str) -> int:
+    """Lớn hơn mọi phiên bản đã có trong CSDL và trên đĩa (thư mục của lần chạy bị ngắt giữa chừng cũng tính)."""
+    with SessionLocal() as s:
+        used = [v for v in s.scalars(select(ModelRun.version).where(ModelRun.task == task, ModelRun.model_key == kind)) if v]
+    for d in MODELS_DIR.glob(f"{task}-{kind}-v*") if MODELS_DIR.exists() else []:
+        m = RUN_CODE_RE.match(d.name)
+        if m and m["task"] == task and m["kind"] == kind:
+            used.append(int(m["version"]))
+    return max(used, default=0) + 1
+
+
 def _new_run_dir(task: str, kind: str) -> tuple[str, Path]:
-    run_code = f"{datetime.now():%Y%m%d-%H%M%S}-{task}-{kind}"
+    run_code = make_run_code(task, kind, next_version(task, kind), datetime.now())
     out = MODELS_DIR / run_code
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=False)
     return run_code, out
 
 
-def _record(task, kind, run_code, out, params, metrics, seconds) -> dict:
-    meta = {"run_code": run_code, "task": task, "model_key": kind, "model_name": MODEL_NAMES[kind],
-            "dataset": TASKS[task]["dataset"], "dataset_version": dataset_version(task), "params": params,
+def _record(task, kind, run_code, out, params, metrics, seconds, extra=None, model_name=None) -> dict:
+    from models.sentiment.validate import assess
+    from security.integrity import seal
+
+    params = {**params, "extra_data": extra or "", "test_set": TASKS[task]["dataset"] + " (test)"}
+    model_name = model_name or MODEL_NAMES[kind]
+    meta = {"run_code": run_code, "version": int(RUN_CODE_RE.match(run_code)["version"]), "task": task, "model_key": kind, "model_name": model_name,
+            "dataset": dataset_name(task, extra), "dataset_version": dataset_version(task, extra), "params": params,
             "train_seconds": round(seconds, 1), **metrics}
     (out / "run.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     with SessionLocal() as s:
         row = ModelRun(
-            run_code=run_code, task=task, model_key=kind, model_name=MODEL_NAMES[kind],
+            run_code=run_code, task=task, model_key=kind, model_name=model_name[:128],
             dataset=meta["dataset"], dataset_version=meta["dataset_version"],
             params=json.dumps(params, ensure_ascii=False), accuracy=metrics["accuracy"], f1_macro=metrics["f1_macro"],
             precision_macro=metrics["precision_macro"], recall_macro=metrics["recall_macro"],
             per_class=json.dumps(metrics["per_class"], ensure_ascii=False), confusion=json.dumps(metrics["confusion"], ensure_ascii=False),
             # dấu "/" để đọc được trên cả Windows lẫn Linux/WSL
             train_seconds=round(seconds, 1), artifact_path=out.relative_to(MODELS_DIR.parent.parent).as_posix(),
+            artifact_digest=seal(out),  # T-29: niêm phong ngay khi tạo artifact
+            version=int(RUN_CODE_RE.match(run_code)["version"]),
         )
         s.add(row)
         s.commit()
+        check = assess(row)  # f1_social + cổng kiểm định (models/sentiment/validate.py)
+        s.commit()
+        meta.update(f1_social=row.f1_social, validation_passed=check["passed"])
         # tự chọn mô hình F1-macro cao nhất, trừ khi quản trị đã chọn tay cho task này
         current = s.scalars(select(ModelRun).where(ModelRun.task == task, ModelRun.selected.is_(True))).first()
         if current is None or current.selected_by == "auto":
@@ -316,11 +373,21 @@ def _record(task, kind, run_code, out, params, metrics, seconds) -> dict:
     return meta
 
 
+def rank_key(run: ModelRun) -> tuple:
+    """QD-12: ưu tiên F1-macro trên tập MXH chung (cùng miền với dữ liệu chạy thật, cùng một tập cho mọi mô hình);
+    lần chạy chưa được chấm trên tập MXH xếp sau; hòa thì theo F1-macro trên test của chính nó."""
+    return (run.f1_social is not None, run.f1_social or 0.0, run.f1_macro)
+
+
 def select_best(task: str, session=None) -> str | None:
+    """Chọn tự động: chỉ trong các lần huấn luyện QUA cổng kiểm định, xếp theo rank_key."""
+    from models.sentiment.validate import passed
+
     own = session is None
     s = session or SessionLocal()
     try:
-        best = s.scalars(select(ModelRun).where(ModelRun.task == task).order_by(ModelRun.f1_macro.desc())).first()
+        candidates = [r for r in s.scalars(select(ModelRun).where(ModelRun.task == task)) if passed(r)]
+        best = max(candidates, key=rank_key, default=None)
         if best:
             select_run(best.id, s, by="auto")
         return best.run_code if best else None
@@ -329,11 +396,21 @@ def select_best(task: str, session=None) -> str | None:
             s.close()
 
 
-def select_run(run_id: int, session, by: str) -> None:
+def select_run(run_id: int, session, by: str, reason: str | None = None) -> None:
     """Đánh dấu một lần huấn luyện là mô hình được dùng cho task của nó (bỏ chọn các lần khác).
-    by="auto" -> lần huấn luyện tốt hơn sau này sẽ tự thay; tên người -> giữ nguyên tới khi chọn lại."""
+    by="auto" -> lần huấn luyện tốt hơn sau này sẽ tự thay; tên người -> giữ nguyên tới khi chọn lại.
+    Mỗi lần đổi (khác phiên bản hoặc khác chế độ) ghi 1 dòng model_selections."""
+    from storage.models import ModelSelection
+
     row = session.get(ModelRun, run_id)
+    current = session.scalars(select(ModelRun).where(ModelRun.task == row.task, ModelRun.selected.is_(True))).first()
+    changed = current is None or current.id != row.id or (current.selected_by == "auto") != (by == "auto")
     session.execute(update(ModelRun).where(ModelRun.task == row.task).values(selected=False, selected_by=None))
     row.selected = True
     row.selected_by = by
+    if changed:
+        session.add(ModelSelection(
+            task=row.task, run_id=row.id, run_code=row.run_code, previous_run_code=current.run_code if current else None,
+            mode="auto" if by == "auto" else "manual", by=by,
+            reason=reason or ("F1 MXH cao nhất trong các lần qua cổng kiểm định (QD-12)" if by == "auto" else "quản trị chọn tay")))
     session.commit()

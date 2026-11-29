@@ -53,11 +53,11 @@ def _pick(df: pd.DataFrame, candidates: list[str]) -> str:
     raise KeyError(f"Không thấy cột nào trong {candidates}; có: {list(df.columns)}")
 
 
-def validate(out_dir: Path) -> dict:
+def validate(out_dir: Path, label_col: str = "label") -> dict:
     """Kiểm tra dữ liệu huấn luyện (T-29): rò rỉ train↔test, trùng lặp, câu trùng mà nhãn mâu thuẫn, câu quá ngắn."""
     sp = {s: pd.read_parquet(out_dir / f"{s}.parquet") for s in SPLITS}
     train_texts = set(sp["train"]["clean_text"])
-    conflicts = sp["train"].groupby("clean_text")["label"].nunique()
+    conflicts = sp["train"].groupby("clean_text")[label_col].nunique()
     return {
         "test_in_train": int(sp["test"]["clean_text"].isin(train_texts).sum()),
         "validation_in_train": int(sp["validation"]["clean_text"].isin(train_texts).sum()),

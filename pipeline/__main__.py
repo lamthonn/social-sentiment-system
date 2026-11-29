@@ -4,7 +4,12 @@
   python -m pipeline train --task sentiment --model tfidf-lr   # PL-05/06 (model: tfidf-lr | tfidf-svm | bilstm | visobert | phobert)
   python -m pipeline collect | clean | predict | trends | monitor
   python -m pipeline run                            # collect -> clean -> predict -> trends -> monitor
-  python -m pipeline select --task sentiment --run-code <mã lần huấn luyện>
+  python -m pipeline select --task sentiment --run-code <mã lần huấn luyện>   # chọn tay (phải qua cổng kiểm định, hoặc --force)
+  python -m pipeline select --task sentiment --auto                         # bỏ chọn tay, quay lại chọn tự động (QD-12)
+  python -m pipeline simulate [--seed 42] [--days 21] | simulate --purge    # dữ liệu MXH GIẢ LẬP (khi chưa có dữ liệu thật)
+  python -m pipeline ensemble --task sentiment      # mô hình kết hợp 2-3 họ (models/sentiment/ensemble.py)
+  python -m pipeline label-queue --task sentiment --n 200   # T-16: xuất bình luận mô hình phân vân nhất để người gán trước
+  python -m pipeline assess [--all]                 # chấm f1_social + cổng kiểm định cho các lần huấn luyện, rồi chọn lại
 """
 from __future__ import annotations
 
@@ -32,10 +37,29 @@ def main() -> None:
     p.add_argument("--model", choices=["tfidf-lr", "tfidf-svm", "bilstm", "visobert", "phobert"], required=True)
     p.add_argument("--epochs", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--extra", choices=["social"], help="ghép thêm tập MXH vào train/validation (thích nghi miền)")
     p.add_argument("--by", default="cli")
     p = sub.add_parser("select")
     p.add_argument("--task", choices=["sentiment", "emotion"], required=True)
-    p.add_argument("--run-code", required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--run-code")
+    g.add_argument("--auto", action="store_true")
+    p.add_argument("--force", action="store_true", help="chọn cả khi lần huấn luyện không qua cổng kiểm định")
+    p = sub.add_parser("simulate")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--days", type=int, default=21)
+    p.add_argument("--purge", action="store_true", help="chỉ xóa dữ liệu giả lập khỏi CSDL")
+    p.add_argument("--by", default="cli")
+    p = sub.add_parser("ensemble")
+    p.add_argument("--task", choices=["sentiment", "emotion"], required=True)
+    p.add_argument("--by", default="cli")
+    p = sub.add_parser("label-queue")
+    p.add_argument("--task", choices=["sentiment", "emotion"], required=True)
+    p.add_argument("--n", type=int, default=200)
+    p.add_argument("--by", default="cli")
+    p = sub.add_parser("assess")
+    p.add_argument("--all", action="store_true", help="chấm lại cả lần đã chấm (VD sau khi thay tập MXH)")
+    p.add_argument("--by", default="cli")
     args = ap.parse_args()
 
     from pipeline import steps
@@ -53,25 +77,77 @@ def main() -> None:
         from models.sentiment import train as tr
         with pipeline_run(f"train:{args.task}", args.by) as run:
             if args.model.startswith("tfidf"):
-                meta = tr.train_baseline(args.task, args.model)
+                meta = tr.train_baseline(args.task, args.model, extra=args.extra)
             elif args.model == "bilstm":
-                meta = tr.train_bilstm(args.task)
+                meta = tr.train_bilstm(args.task, extra=args.extra)
             else:
-                meta = tr.train_transformer(args.task, args.model, epochs=args.epochs, batch_size=args.batch_size)
+                meta = tr.train_transformer(args.task, args.model, epochs=args.epochs, batch_size=args.batch_size, extra=args.extra)
             run.records_in = meta["params"].get("train_size", 0)
-            run.info = {k: meta[k] for k in ("run_code", "model_name", "accuracy", "f1_macro", "train_seconds")}
+            run.info = {k: meta.get(k) for k in ("run_code", "model_name", "dataset", "accuracy", "f1_macro", "f1_social",
+                                                 "validation_passed", "train_seconds")}
     elif args.cmd == "select":
         from sqlalchemy import select as sql_select
 
-        from models.sentiment.train import select_run
+        from models.sentiment.train import select_best, select_run
+        from models.sentiment.validate import passed
         from storage.database import SessionLocal
         from storage.models import ModelRun
         with SessionLocal() as s:
+            if args.auto:
+                print(f"Chọn tự động cho {args.task}: {select_best(args.task, s)}")
+                return
             row = s.scalars(sql_select(ModelRun).where(ModelRun.run_code == args.run_code, ModelRun.task == args.task)).first()
             if not row:
                 sys.exit(f"Không thấy lần huấn luyện {args.run_code} cho task {args.task}")
+            if not passed(row) and not args.force:
+                sys.exit(f"{args.run_code} chưa qua cổng kiểm định (python -m pipeline assess) - thêm --force nếu vẫn muốn chọn")
             select_run(row.id, s, by="cli")
         print(f"Đã chọn {args.run_code} cho {args.task}")
+    elif args.cmd == "simulate":
+        from pipeline import simulate
+        with pipeline_run("simulate", args.by) as run:
+            if args.purge:
+                run.records_out = simulate.purge()
+                print(f"Đã xóa {run.records_out} bài giả lập")
+                return
+            meta = simulate.run(seed=args.seed, days=args.days)
+            run.records_out = meta["stream"]["posts"]
+            run.info = {"version": meta["version"], "stream": meta["stream"], "splits": {k: v["rows"] for k, v in meta["splits"].items()},
+                        "planted_trends": meta["planted_trends"]}
+            print(json.dumps({k: meta[k] for k in ("version", "stream", "planted_trends", "validation")}, ensure_ascii=False, indent=1))
+    elif args.cmd == "ensemble":
+        from models.sentiment.ensemble import build
+        with pipeline_run(f"train:{args.task}", args.by) as run:
+            meta = build(args.task)
+            run.info = {k: meta.get(k) for k in ("run_code", "model_name", "dataset", "accuracy", "f1_macro", "f1_social", "validation_passed")}
+            print(json.dumps(run.info, ensure_ascii=False, indent=1))
+    elif args.cmd == "label-queue":
+        from pipeline.labeling import export_queue
+        with pipeline_run("label-queue", args.by) as run:
+            path, info = export_queue(args.task, args.n)
+            run.records_out = info["exported"]
+            run.info = info
+            print(f"Đã ghi {path}: {json.dumps(info, ensure_ascii=False)}")
+    elif args.cmd == "assess":
+        from sqlalchemy import select as sql_select
+
+        from models.sentiment.train import select_best
+        from models.sentiment.validate import assess
+        from storage.database import SessionLocal
+        from storage.models import ModelRun
+        with pipeline_run("assess", args.by) as run, SessionLocal() as s:
+            for row in s.scalars(sql_select(ModelRun).order_by(ModelRun.id)).all():
+                if row.validation and not args.all:
+                    continue
+                res = assess(row)
+                s.commit()
+                run.records_in += 1
+                run.info[row.run_code] = {"f1_social": row.f1_social, "passed": res["passed"]}
+                print(f"{row.run_code:45s} f1_social={row.f1_social}  {'ĐẠT' if res['passed'] else 'KHÔNG ĐẠT'}")
+            for task in ("sentiment", "emotion"):
+                cur = s.scalars(sql_select(ModelRun).where(ModelRun.task == task, ModelRun.selected.is_(True))).first()
+                if cur is None or cur.selected_by == "auto":
+                    run.info[f"selected_{task}"] = select_best(task, s)
     elif args.cmd == "run":
         for fn in (steps.step_collect, steps.step_clean, steps.step_predict, steps.step_trends, steps.step_monitor):
             fn(args.by)

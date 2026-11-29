@@ -433,6 +433,8 @@ Các điểm cần chốt trước khi đi sâu (theo dõi ở T-38, chốt xong
 - [Nam · 2026-11-01 14:56] [Kết quả] (Claude thực hiện trên máy của Nam) Đang dùng nhãn có sẵn của UIT-VSFC/UIT-VSMEC; chưa gán nhãn dữ liệu YouTube tự thu thập
 - [Nam · 2026-11-01 15:01] [Vướng mắc] (Claude thực hiện trên máy của Nam) Mô hình học trên UIT-VSFC (phản hồi sinh viên) lệch miền khi chạy trên bình luận MXH: giám sát báo JS=0.32 - cần gán nhãn dữ liệu YouTube thật
 - [Nam · 2026-11-07 17:54] [Đề xuất điều chỉnh] (Claude thực hiện trên máy của Nam) Gán Nam phụ trách theo đề xuất chia việc QD-10; cả hai cùng gán nhãn để đo độ đồng thuận.
+- [Nam · 2026-11-18 23:31] [Kết quả] (Claude thực hiện trên máy của Nam) Tạm dùng tập MXH giả lập DS-05 (data/datasets/social) để chạy cả chuỗi khi chưa có nhãn thật. Khi gán nhãn xong: ghi đè data/datasets/social/{train,validation,test}.parquet (cột text, clean_text, sentiment, emotion, noise) và chạy python -m pipeline assess --all.
+- [Nam · 2026-11-19 00:02] [Kết quả] (Claude thực hiện trên máy của Nam) Thêm hàng đợi gán nhãn chủ động: python -m pipeline label-queue --task sentiment|emotion --n 200 xuất CSV (data/datasets/labeling/, git-ignore; chỉ có clean_text đã che PII) xếp theo biên độ xác suất nhỏ nhất (mô hình phân vân nhất), tối đa 40% mỗi chủ đề, bỏ câu đã gán. Mô phỏng trên DS-05 (experiments/labeling_eval.py, TF-IDF + SVM, mỗi vòng 200 nhãn): chọn câu phân vân nhất đạt F1 MXH của 1000 nhãn ngẫu nhiên chỉ với 600 nhãn ở cả quan điểm (0.764) và cảm xúc (0.765) - tiết kiệm ~40% công gán. Đo lại khi có nhãn thật.
 
 ### T-17 Xây dựng bộ Train / Validation / Test
 - **Mô tả:** Chia dữ liệu, thống kê phân bố nhãn, lưu phiên bản dataset.
@@ -574,6 +576,7 @@ Các điểm cần chốt trước khi đi sâu (theo dõi ở T-38, chốt xong
 **Nhật ký:**
 - [Nam · 2026-11-01 14:56] [Kết quả] (Claude thực hiện trên máy của Nam) Đã có giám sát trôi phân phối nhãn + độ tin cậy thấp (PL-08); chưa có kiểm định đầu độc dữ liệu
 - [Nam · 2026-11-01 20:10] [Kết quả] (Claude thực hiện trên máy của Nam) Kiểm tra dataset khi chuẩn bị (rò rỉ train/test, trùng, nhãn mâu thuẫn - meta.json), giám sát trôi phân phối (PL-08), phòng vệ đầu độc dữ liệu bằng dự đoán chéo (xem T-45)
+- [Nam · 2026-11-18 23:31] [Kết quả] (Claude thực hiện trên máy của Nam) Thêm toàn vẹn artifact (security/integrity.py): manifest SHA-256 khi huấn luyện, digest lưu trong model_runs.artifact_digest, kiểm trước mỗi lần nạp mô hình (joblib/pickle chạy mã khi nạp). 10 mô hình cũ đã niêm phong. Thêm cổng kiểm định trước khi chọn mô hình (models/sentiment/validate.py, QD-12); webapp và CLI không cho chọn mô hình chưa qua cổng. Giới hạn đầu vào dự đoán 2000 ký tự.
 
 ### T-30 Ghi nhật ký hoạt động (Audit Logging) và giám sát
 - **Mô tả:** Theo mục 8 thuyết minh.
@@ -627,6 +630,8 @@ Các điểm cần chốt trước khi đi sâu (theo dõi ở T-38, chốt xong
 - [Nam · 2026-11-01 15:01] [Kết quả] (Claude thực hiện trên máy của Nam) Đã có bảng so sánh 6 lần huấn luyện (R-01…R-06) cho quan điểm và cảm xúc; chưa đánh giá phát hiện xu hướng (cần dữ liệu thật)
 - [Nam · 2026-11-01 20:10] [Kết quả] (Claude thực hiện trên máy của Nam) Đã có bảng so sánh 10 lần huấn luyện (5 mô hình × 2 bài toán) + LLM; chưa đánh giá phát hiện xu hướng trên dữ liệu thật
 - [Nam · 2026-11-07 17:54] [Đề xuất điều chỉnh] (Claude thực hiện trên máy của Nam) Gán Nam phụ trách theo đề xuất chia việc QD-10.
+- [Nam · 2026-11-23 17:53] [Cập nhật] (Claude thực hiện trên máy của Nam) Quản lý phiên bản mô hình: tên phiên bản = tên thư mục artifact `<bài toán>-<mô hình>-v<số>-<YYYYMMDD-HHMM>` (VD sentiment-visobert-v2-20261118-2308), phiên bản đếm riêng theo cặp (bài toán, mô hình), lưu ở cột model_runs.version. Đã đổi tên 18 lần huấn luyện cũ bằng `python -m models.sentiment.rename_runs` (v1 = học UIT, v2 = học UIT + MXH), cả 18 vẫn qua kiểm tra toàn vẹn; đường dẫn trong R-01..R-10 đã cập nhật. Thêm bảng model_selections (lịch sử đổi mô hình đang dùng: ai, khi nào, từ phiên bản nào), API POST /models/auto (bỏ ghim, admin) và GET /models/selections (analyst), trang Mô hình hiện chế độ tự động/ghim + nút Về chọn tự động + Quay lại phiên bản cũ; trang Pipeline thêm tùy chọn ghép tập MXH, nút Tạo ensemble và Chấm lại tất cả (admin).
+- [Nam · 2026-11-23 20:02] [Kết quả] (Claude thực hiện trên máy của Nam) Xong đợt huấn luyện UIT + MXH giả lập (R-11..R-22, 17/22 phiên bản qua cổng kiểm định). Theo QD-12 tự chọn: quan điểm sentiment-visobert-v2-20261118-2308 (F1 MXH 0.907, test UIT 0.818); cảm xúc emotion-ensemble-v1-20261123-1947 = TF-IDF+LR + PhoBERT (F1 MXH 0.858, test UIT 0.662), chỉ hơn ViSoBERT v2 0.001. Ghép dữ liệu MXH nâng F1 MXH quan điểm 0.680 -> 0.907, cảm xúc 0.558 -> 0.858. Điểm yếu chung: câu mỉa mai (accuracy quan điểm 0.577, cảm xúc 0.115) và bỏ dấu (F1 giảm 0.11-0.39). Dữ liệu MXH là giả lập - chỉ so sánh tương đối.
 
 ### T-35 Đánh giá các cơ chế an ninh, an toàn
 - **Mô tả:** Kịch bản phát hiện → bảo vệ → ghi nhật ký → cảnh báo; tỉ lệ False Positive/Negative. Cần phân công.
@@ -852,6 +857,10 @@ Các điểm cần chốt trước khi đi sâu (theo dõi ở T-38, chốt xong
 
 Trạng thái thực tế, số bản ghi và khoảng thời gian cần Lâm cập nhật từ DB.
 
+**Nhật ký:**
+- [Nam · 2026-11-23 23:01] [Kết quả] (Claude thực hiện trên máy của Nam) Lần thu thập thật đầu tiên: 6 từ khóa x 6 video (order=viewCount, 30 ngày, tối đa 4 trang) -> 2.970 comment, 2 video tắt bình luận (403) bỏ qua đúng. Làm sạch: 1.422 tiếng Việt dùng được (48%), 35% không phải tiếng Việt (chủ yếu từ khóa iphone 17), 9% spam/emoji. Dự đoán: quan điểm low-conf 4,1% (giả lập 0,9%), cảm xúc low-conf 48,6% (giả lập 26%) -> số F1 trên dữ liệu giả lập lạc quan, nhất là cảm xúc. Phát hiện: bước monitor và trends trộn platform sim với youtube nên che mất độ lệch (đề xuất tách theo platform).
+- [Nam · 2026-11-23 23:01] [Ghi chú] (Claude thực hiện trên máy của Nam) (đề xuất) CLI collector search mặc định order=date -> video mới chưa có comment (lần chạy đầu chỉ được 64 comment/20 video); cần tham số --order viewCount|relevance. collector/ là module của Lâm -> ghi vào Cần người kia.
+
 ### DS-02 TikTok — bình luận công khai
 - **Nền tảng:** TikTok
 - **Phạm vi:** Video theo dõi cố định (cấu hình trên giao diện)
@@ -884,6 +893,19 @@ Trạng thái thực tế, số bản ghi và khoảng thời gian cần Lâm c�
 - **Số bản ghi:** 16175 (train 11426 / validation 1583 / test 3166)
 - **Khoảng thời gian dữ liệu:** 
 - **Nơi lưu:** ST-04 — data/datasets/vsfc/ (phiên bản 5f9a8a1fe3)
+
+### DS-05 Bình luận MXH giả lập — thay thế tạm khi chưa có dữ liệu thật
+- **Nền tảng:** Sinh bằng mã (pipeline/simulate.py) (đề xuất)
+- **Phạm vi:** 6 chủ đề (giá vàng, giá xăng, đội tuyển bóng đá, bão lũ miền Trung, điện thoại mới, học phí đại học), nhãn quan điểm 3 lớp + cảm xúc 7 nhãn
+- **Cách lấy:** python -m pipeline simulate (seed 42); xóa khỏi CSDL: python -m pipeline simulate --purge
+- **Tần suất:** Một lần (sinh lại được, cùng seed cho cùng dữ liệu)
+- **Ghi chú pháp lý:** Dữ liệu tự sinh, không chứa người thật; SĐT/email trong câu là ngẫu nhiên
+- **Trạng thái:** Đã thu thập
+- **Số bản ghi:** tập có nhãn 5100 (train 3000 / validation 600 / test 1500) + luồng 1501 bình luận / 21 ngày trong raw_posts (platform='sim')
+- **Khoảng thời gian dữ liệu:** 21 ngày gần nhất tính tới lúc sinh
+- **Nơi lưu:** data/datasets/social/ + raw_posts (platform='sim')
+
+DỮ LIỆU GIẢ: câu ghép từ mẫu viết tay. Chỉ dùng để kiểm chứng cơ chế (cả chuỗi chạy đúng, tiêu chí chọn mô hình, phát hiện xu hướng), không dùng làm số liệu độ chính xác của đề tài. Mẫu câu chia 2 kho không giao nhau (train/validation: kho A; test + luồng: kho B). Nhiễu cài sẵn: teencode (trong và ngoài từ điển), không dấu, emoji, kéo dài ký tự, viết hoa, @mention, SĐT/email, mỉa mai, 3% nhãn nhiễu; luồng có thêm spam, tiếng Anh, bài trùng và kiểu xu hướng cài sẵn cho từng chủ đề. Khi T-16 có nhãn thật: ghi đè data/datasets/social/ rồi chạy python -m pipeline assess --all.
 
 ## 4.2. Làm sạch dữ liệu
 <!-- loại: CL -->
@@ -935,6 +957,9 @@ Trạng thái thực tế, số bản ghi và khoảng thời gian cần Lâm c�
 - **Số bản ghi trước:** 
 - **Số bản ghi sau:** 
 - **Trạng thái:** Hoàn thành
+
+**Nhật ký:**
+- [Nam · 2026-11-18 23:31] [Bình luận] (Claude thực hiện trên máy của Nam) Sửa phát hiện ngôn ngữ cho tiếng Việt không dấu: thêm kiểm tra cấu trúc âm tiết (phụ âm đầu + vần + phụ âm cuối), ≥ 75% từ khớp và ≥ 3 từ. Trước đây ~60% bình luận không dấu bị gắn 'other' và bị loại khỏi phân tích (phát hiện qua experiments/e2e_eval trên DS-05). Kiểm lại trên test UIT-VSFC: chỉ 2 câu bị gắn 'other' và đều là câu tiếng Anh thật.
 
 ### CL-07 Lọc spam, bot, dữ liệu không phù hợp
 - **Thuật toán/thư viện:** Luật: từ khóa quảng cáo kèm URL/SĐT, nhiều URL, hoặc không có chữ -> spam
@@ -1151,6 +1176,15 @@ Bảng đã tạo nhưng chưa có thành phần nào ghi vào.
 **Nhật ký:**
 - [Nam · 2026-11-01 20:10] [Đề xuất điều chỉnh] (Claude thực hiện trên máy của Nam) So sánh trên UIT-VSFC: NMF kém nhất (NMI 0.0827); K-means trên embedding ViSoBERT tốt nhất (NMI 0.1378) - nên thay khi có dữ liệu thật
 
+### M-22 Kết hợp mô hình (ensemble) — trung bình xác suất 2-3 họ mô hình
+- **Loại:** Kết hợp (đề xuất)
+- **Bài toán phù hợp:** BT-01, BT-03
+- **Lý do chọn:** Các họ mô hình sai ở chỗ khác nhau (TF-IDF: từ khóa/ký tự; ViSoBERT: âm tiết MXH; PhoBERT: từ đã tách), trung bình xác suất thường ổn định hơn trên câu nhiễu. Thành viên chọn trên validation UIT + MXH (không dùng test), mỗi họ 1 lần tốt nhất, trọng số bằng nhau (models/sentiment/ensemble.py, python -m pipeline ensemble --task ...). Chấm f1_social + cổng kiểm định như mọi mô hình; chỉ được chọn nếu thắng theo QD-12.
+- **Trạng thái:** Đang thử
+
+**Nhật ký:**
+- [Nam · 2026-11-23 20:02] [Kết quả] (Claude thực hiện trên máy của Nam) R-21 (quan điểm: PhoBERT + TF-IDF SVM + BiLSTM) F1 MXH 0.880, thua ViSoBERT đơn 0.907; R-22 (cảm xúc: TF-IDF LR + PhoBERT) F1 MXH 0.858, ngang ViSoBERT đơn 0.857 và đang được chọn. Hạn chế: validation MXH dùng kho mẫu đã thấy khi huấn luyện nên chọn thành viên bị lệch về TF-IDF (đề xuất) tách thêm một tập validation MXH riêng.
+
 ## 4.5. Lần huấn luyện
 <!-- loại: R -->
 
@@ -1168,7 +1202,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Tiêu cực F1 91.1%; Trung tính F1 45.6%; Tích cực F1 92.2%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-142512-sentiment-tfidf-lr/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/sentiment-tfidf-lr-v1-20261101-1425/run.json (máy của Nam, không commit)
 - **Nhận xét:**
 - **Trạng thái:** Hoàn thành
 
@@ -1184,7 +1218,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Tiêu cực F1 91.8%; Trung tính F1 44.5%; Tích cực F1 92.5%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-142529-sentiment-tfidf-svm/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/sentiment-tfidf-svm-v1-20261101-1425/run.json (máy của Nam, không commit)
 - **Nhận xét:**
 - **Trạng thái:** Hoàn thành
 
@@ -1200,7 +1234,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Buồn bã F1 71.0%; Ghê tởm F1 55.3%; Khác F1 53.7%; Ngạc nhiên F1 55.7%; Sợ hãi F1 69.3%; Tức giận F1 44.9%; Vui vẻ F1 66.9%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-142551-emotion-tfidf-lr/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/emotion-tfidf-lr-v1-20261101-1425/run.json (máy của Nam, không commit)
 - **Nhận xét:**
 - **Trạng thái:** Hoàn thành
 
@@ -1216,7 +1250,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Buồn bã F1 70.2%; Ghê tởm F1 55.9%; Khác F1 54.7%; Ngạc nhiên F1 52.2%; Sợ hãi F1 66.7%; Tức giận F1 42.7%; Vui vẻ F1 69.3%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-142602-emotion-tfidf-svm/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/emotion-tfidf-svm-v1-20261101-1426/run.json (máy của Nam, không commit)
 - **Nhận xét:**
 - **Trạng thái:** Hoàn thành
 
@@ -1232,7 +1266,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Tiêu cực F1 94.9%; Trung tính F1 52.9%; Tích cực F1 94.9%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-142828-sentiment-visobert/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/sentiment-visobert-v1-20261101-1428/run.json (máy của Nam, không commit)
 - **Nhận xét:** Từng được chọn; đã thay bằng PhoBERT-base-v2 (vinai/phobert-base-v2) (F1-macro 0.8314 > 0.8089)
 - **Trạng thái:** Hoàn thành
 
@@ -1248,7 +1282,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Buồn bã F1 76.1%; Ghê tởm F1 69.4%; Khác F1 61.5%; Ngạc nhiên F1 58.0%; Sợ hãi F1 71.9%; Tức giận F1 49.3%; Vui vẻ F1 79.3%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-144635-emotion-visobert/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/emotion-visobert-v1-20261101-1446/run.json (máy của Nam, không commit)
 - **Nhận xét:** Đang được chọn cho BT-03 (F1-macro cao nhất)
 - **Trạng thái:** Hoàn thành
 
@@ -1264,7 +1298,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Buồn bã F1 63.5%; Ghê tởm F1 41.5%; Khác F1 44.1%; Ngạc nhiên F1 41.3%; Sợ hãi F1 59.8%; Tức giận F1 37.1%; Vui vẻ F1 64.5%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-150630-emotion-bilstm/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/emotion-bilstm-v1-20261101-1506/run.json (máy của Nam, không commit)
 - **Nhận xét:**
 - **Trạng thái:** Hoàn thành
 
@@ -1280,7 +1314,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Tiêu cực F1 89.8%; Trung tính F1 44.9%; Tích cực F1 92.2%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-150701-sentiment-bilstm/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/sentiment-bilstm-v1-20261101-1507/run.json (máy của Nam, không commit)
 - **Nhận xét:**
 - **Trạng thái:** Hoàn thành
 
@@ -1296,7 +1330,7 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Tiêu cực F1 95.5%; Trung tính F1 58.5%; Tích cực F1 95.4%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-150847-sentiment-phobert/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/sentiment-phobert-v1-20261101-1508/run.json (máy của Nam, không commit)
 - **Nhận xét:** Đang được chọn cho BT-01 (F1-macro cao nhất)
 - **Trạng thái:** Hoàn thành
 
@@ -1312,8 +1346,200 @@ Mỗi lần huấn luyện là một khối R-xx; webapp (mục Mô hình) xem t
 - **Theo lớp:** Buồn bã F1 69.7%; Ghê tởm F1 69.2%; Khác F1 59.8%; Ngạc nhiên F1 38.5%; Sợ hãi F1 59.8%; Tức giận F1 44.4%; Vui vẻ F1 71.4%
 - **Ngày chạy:** 2026-11-01
 - **Người chạy:** Nam (Claude chạy)
-- **Đường dẫn kết quả:** data/models/20261101-152935-emotion-phobert/run.json (máy của Nam, không commit)
+- **Đường dẫn kết quả:** data/models/emotion-phobert-v1-20261101-1529/run.json (máy của Nam, không commit)
 - **Nhận xét:**
+- **Trạng thái:** Hoàn thành
+
+### R-11 TF-IDF + Logistic Regression — quan điểm 3 lớp (UIT-VSFC + MXH giả lập)
+- **Model:** M-01 TF-IDF + Logistic Regression
+- **Dữ liệu:** DS-04 + DS-05 — train 16609, test 3166 (test UIT)
+- **Phiên bản dữ liệu:** 5f9a8a1fe3+d54531765e
+- **Tham số:** phiên bản sentiment-tfidf-lr-v2-20261118-2304; C=2.0, val_f1_macro=0.9009, features=word 1-2gram + char_wb 2-5gram TF-IDF, emoji->từ, class_weight=balanced
+- **Accuracy:** 0.8923
+- **F1-macro:** 0.7550
+- **Precision:** 0.7562
+- **Recall:** 0.7542
+- **Theo lớp:** Tiêu cực F1 91.1%; Trung tính F1 43.0%; Tích cực F1 92.4%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/sentiment-tfidf-lr-v2-20261118-2304/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.7908; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-12 TF-IDF + Linear SVM — quan điểm 3 lớp (UIT-VSFC + MXH giả lập)
+- **Model:** M-02 TF-IDF + SVM
+- **Dữ liệu:** DS-04 + DS-05 — train 16609, test 3166 (test UIT)
+- **Phiên bản dữ liệu:** 5f9a8a1fe3+d54531765e
+- **Tham số:** phiên bản sentiment-tfidf-svm-v2-20261118-2306; C=0.5, val_f1_macro=0.9159, features=word 1-2gram + char_wb 2-5gram TF-IDF, emoji->từ, class_weight=balanced
+- **Accuracy:** 0.9040
+- **F1-macro:** 0.7662
+- **Precision:** 0.7999
+- **Recall:** 0.7468
+- **Theo lớp:** Tiêu cực F1 92.2%; Trung tính F1 44.9%; Tích cực F1 92.7%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/sentiment-tfidf-svm-v2-20261118-2306/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.7617; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-13 TF-IDF + Logistic Regression — cảm xúc 7 nhãn (UIT-VSMEC + MXH giả lập)
+- **Model:** M-01 TF-IDF + Logistic Regression
+- **Dữ liệu:** DS-03 + DS-05 — train 9834, test 693 (test UIT)
+- **Phiên bản dữ liệu:** 98348f6bfc+d54531765e
+- **Tham số:** phiên bản emotion-tfidf-lr-v2-20261118-2306; C=4.0, val_f1_macro=0.7827, features=word 1-2gram + char_wb 2-5gram TF-IDF, emoji->từ, class_weight=balanced
+- **Accuracy:** 0.6032
+- **F1-macro:** 0.5831
+- **Precision:** 0.5991
+- **Recall:** 0.5739
+- **Theo lớp:** Buồn bã F1 67.6%; Ghê tởm F1 54.2%; Khác F1 52.9%; Ngạc nhiên F1 47.6%; Sợ hãi F1 71.0%; Tức giận F1 46.8%; Vui vẻ F1 68.1%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/emotion-tfidf-lr-v2-20261118-2306/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.7802; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-14 TF-IDF + Linear SVM — cảm xúc 7 nhãn (UIT-VSMEC + MXH giả lập)
+- **Model:** M-02 TF-IDF + SVM
+- **Dữ liệu:** DS-03 + DS-05 — train 9834, test 693 (test UIT)
+- **Phiên bản dữ liệu:** 98348f6bfc+d54531765e
+- **Tham số:** phiên bản emotion-tfidf-svm-v2-20261118-2307; C=0.25, val_f1_macro=0.7885, features=word 1-2gram + char_wb 2-5gram TF-IDF, emoji->từ, class_weight=balanced
+- **Accuracy:** 0.6104
+- **F1-macro:** 0.5836
+- **Precision:** 0.5927
+- **Recall:** 0.5826
+- **Theo lớp:** Buồn bã F1 68.5%; Ghê tởm F1 56.2%; Khác F1 52.9%; Ngạc nhiên F1 47.6%; Sợ hãi F1 70.0%; Tức giận F1 44.4%; Vui vẻ F1 68.9%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/emotion-tfidf-svm-v2-20261118-2307/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.8075; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-15 BiLSTM — quan điểm 3 lớp (UIT-VSFC + MXH giả lập)
+- **Model:** M-06 LSTM / BiLSTM
+- **Dữ liệu:** DS-04 + DS-05 — train 14426, test 3166 (test UIT)
+- **Phiên bản dữ liệu:** 5f9a8a1fe3+d54531765e
+- **Tham số:** phiên bản sentiment-bilstm-v2-20261118-2307; emb=200, hidden=128, dropout=0.3, max_len=128, vocab_size=1782, epochs=10, best_epoch=7, batch_size=64, lr=0.001, class_weight=nghịch tần suất, embedding=học từ đầu, seed=42, device=cuda
+- **Accuracy:** 0.8860
+- **F1-macro:** 0.7576
+- **Precision:** 0.7475
+- **Recall:** 0.7711
+- **Theo lớp:** Tiêu cực F1 91.1%; Trung tính F1 44.6%; Tích cực F1 91.6%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/sentiment-bilstm-v2-20261118-2307/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.6791; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-16 BiLSTM — cảm xúc 7 nhãn (UIT-VSMEC + MXH giả lập)
+- **Model:** M-06 LSTM / BiLSTM
+- **Dữ liệu:** DS-03 + DS-05 — train 8548, test 693 (test UIT)
+- **Phiên bản dữ liệu:** 98348f6bfc+d54531765e
+- **Tham số:** phiên bản emotion-bilstm-v2-20261118-2308; emb=200, hidden=128, dropout=0.3, max_len=128, vocab_size=2887, epochs=10, best_epoch=10, batch_size=64, lr=0.001, class_weight=nghịch tần suất, embedding=học từ đầu, seed=42, device=cuda
+- **Accuracy:** 0.5584
+- **F1-macro:** 0.5215
+- **Precision:** 0.5345
+- **Recall:** 0.5209
+- **Theo lớp:** Buồn bã F1 59.4%; Ghê tởm F1 52.8%; Khác F1 46.2%; Ngạc nhiên F1 43.8%; Sợ hãi F1 63.8%; Tức giận F1 33.8%; Vui vẻ F1 65.2%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/emotion-bilstm-v2-20261118-2308/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.7337; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-17 ViSoBERT (uitnlp/visobert) — quan điểm 3 lớp (UIT-VSFC + MXH giả lập)
+- **Model:** M-10 ViSoBERT
+- **Dữ liệu:** DS-04 + DS-05 — train 14426, test 3166 (test UIT)
+- **Phiên bản dữ liệu:** 5f9a8a1fe3+d54531765e
+- **Tham số:** phiên bản sentiment-visobert-v2-20261118-2308; base_model=uitnlp/visobert, tokenizer=sentencepiece (XLM-R ids), unk_ratio=0.0, epochs=4, best_epoch=4, batch_size=16, max_len=128, lr=2e-05, warmup=10% linear, seed=42, device=cuda, gpu=NVIDIA GeForce GTX 1050 Ti
+- **Accuracy:** 0.9340
+- **F1-macro:** 0.8179
+- **Precision:** 0.8559
+- **Recall:** 0.7942
+- **Theo lớp:** Tiêu cực F1 95.3%; Trung tính F1 55.0%; Tích cực F1 95.0%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/sentiment-visobert-v2-20261118-2308/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.9066; cổng kiểm định ĐẠT; ĐANG ĐƯỢC CHỌN (tự động theo QD-12); số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-18 ViSoBERT (uitnlp/visobert) — cảm xúc 7 nhãn (UIT-VSMEC + MXH giả lập)
+- **Model:** M-10 ViSoBERT
+- **Dữ liệu:** DS-03 + DS-05 — train 8548, test 693 (test UIT)
+- **Phiên bản dữ liệu:** 98348f6bfc+d54531765e
+- **Tham số:** phiên bản emotion-visobert-v2-20261118-2331; base_model=uitnlp/visobert, tokenizer=sentencepiece (XLM-R ids), unk_ratio=0.0007, epochs=4, best_epoch=4, batch_size=16, max_len=128, lr=2e-05, warmup=10% linear, seed=42, device=cuda, gpu=NVIDIA GeForce GTX 1050 Ti
+- **Accuracy:** 0.6840
+- **F1-macro:** 0.6544
+- **Precision:** 0.6605
+- **Recall:** 0.6497
+- **Theo lớp:** Buồn bã F1 77.2%; Ghê tởm F1 64.5%; Khác F1 58.1%; Ngạc nhiên F1 58.3%; Sợ hãi F1 75.6%; Tức giận F1 46.8%; Vui vẻ F1 77.6%
+- **Ngày chạy:** 2026-11-18
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/emotion-visobert-v2-20261118-2331/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.8568; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-19 PhoBERT-base-v2 (vinai/phobert-base-v2) — quan điểm 3 lớp (UIT-VSFC + MXH giả lập)
+- **Model:** M-16 PhoBERT-base-v2
+- **Dữ liệu:** DS-04 + DS-05 — train 14426, test 3166 (test UIT)
+- **Phiên bản dữ liệu:** 5f9a8a1fe3+d54531765e
+- **Tham số:** phiên bản sentiment-phobert-v2-20261123-1907; base_model=vinai/phobert-base-v2, tokenizer=BPE của mô hình, đầu vào tách từ bằng underthesea, unk_ratio=0.0004, epochs=4, best_epoch=4, batch_size=16, max_len=128, lr=2e-05, warmup=10% linear, seed=42, device=cuda, gpu=NVIDIA GeForce GTX 1050 Ti
+- **Accuracy:** 0.9419
+- **F1-macro:** 0.8352
+- **Precision:** 0.8881
+- **Recall:** 0.8049
+- **Theo lớp:** Tiêu cực F1 95.8%; Trung tính F1 59.0%; Tích cực F1 95.7%
+- **Ngày chạy:** 2026-11-23
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/sentiment-phobert-v2-20261123-1907/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.8890; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-20 PhoBERT-base-v2 (vinai/phobert-base-v2) — cảm xúc 7 nhãn (UIT-VSMEC + MXH giả lập)
+- **Model:** M-16 PhoBERT-base-v2
+- **Dữ liệu:** DS-03 + DS-05 — train 8548, test 693 (test UIT)
+- **Phiên bản dữ liệu:** 98348f6bfc+d54531765e
+- **Tham số:** phiên bản emotion-phobert-v2-20261123-1930; base_model=vinai/phobert-base-v2, tokenizer=BPE của mô hình, đầu vào tách từ bằng underthesea, unk_ratio=0.0189, epochs=4, best_epoch=4, batch_size=16, max_len=128, lr=2e-05, warmup=10% linear, seed=42, device=cuda, gpu=NVIDIA GeForce GTX 1050 Ti
+- **Accuracy:** 0.6522
+- **F1-macro:** 0.6383
+- **Precision:** 0.6397
+- **Recall:** 0.6395
+- **Theo lớp:** Buồn bã F1 69.6%; Ghê tởm F1 61.4%; Khác F1 57.9%; Ngạc nhiên F1 60.9%; Sợ hãi F1 70.2%; Tức giận F1 55.4%; Vui vẻ F1 71.4%
+- **Ngày chạy:** 2026-11-23
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/emotion-phobert-v2-20261123-1930/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.8269; cổng kiểm định ĐẠT; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-21 Kết hợp: PhoBERT-base-v2 + TF-IDF + Linear SVM + BiLSTM — quan điểm 3 lớp (UIT-VSFC + MXH giả lập)
+- **Model:** M-22 Kết hợp mô hình (ensemble)
+- **Dữ liệu:** DS-04 + DS-05 — train không huấn luyện thêm (kết hợp mô hình đã có), test 3166 (test UIT)
+- **Phiên bản dữ liệu:** 5f9a8a1fe3+d54531765e
+- **Tham số:** phiên bản sentiment-ensemble-v1-20261123-1946; members=sentiment-phobert-v2-20261123-1907+sentiment-tfidf-svm-v2-20261118-2306+sentiment-bilstm-v2-20261118-2307, weights=bằng nhau, val_score=0.9506, combos_tried=10
+- **Accuracy:** 0.9296
+- **F1-macro:** 0.8075
+- **Precision:** 0.8566
+- **Recall:** 0.7805
+- **Theo lớp:** Tiêu cực F1 94.6%; Trung tính F1 52.8%; Tích cực F1 94.9%
+- **Ngày chạy:** 2026-11-23
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/sentiment-ensemble-v1-20261123-1946/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.8804; cổng kiểm định ĐẠT; thành viên chọn trên validation UIT + MXH (điểm 0.9506); mô hình đơn có điểm validation cao nhất sentiment-tfidf-svm-v2-20261118-2306 0.9823 - validation MXH dùng kho mẫu A đã thấy khi huấn luyện nên điểm của TF-IDF quá lạc quan; số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
+- **Trạng thái:** Hoàn thành
+
+### R-22 Kết hợp: TF-IDF + Logistic Regression + PhoBERT-base-v2 — cảm xúc 7 nhãn (UIT-VSMEC + MXH giả lập)
+- **Model:** M-22 Kết hợp mô hình (ensemble)
+- **Dữ liệu:** DS-03 + DS-05 — train không huấn luyện thêm (kết hợp mô hình đã có), test 693 (test UIT)
+- **Phiên bản dữ liệu:** 98348f6bfc+d54531765e
+- **Tham số:** phiên bản emotion-ensemble-v1-20261123-1947; members=emotion-tfidf-lr-v2-20261118-2306+emotion-phobert-v2-20261123-1930, weights=bằng nhau, val_score=0.8642, combos_tried=10
+- **Accuracy:** 0.6811
+- **F1-macro:** 0.6619
+- **Precision:** 0.6673
+- **Recall:** 0.6587
+- **Theo lớp:** Buồn bã F1 73.9%; Ghê tởm F1 65.9%; Khác F1 61.0%; Ngạc nhiên F1 58.8%; Sợ hãi F1 71.6%; Tức giận F1 59.0%; Vui vẻ F1 73.1%
+- **Ngày chạy:** 2026-11-23
+- **Người chạy:** Nam (Claude chạy)
+- **Đường dẫn kết quả:** data/models/emotion-ensemble-v1-20261123-1947/run.json (máy của Nam, không commit)
+- **Nhận xét:** F1-macro trên tập MXH chung (test giả lập, kho mẫu B) 0.8583; cổng kiểm định ĐẠT; thành viên chọn trên validation UIT + MXH (điểm 0.8642); mô hình đơn có điểm validation cao nhất emotion-tfidf-lr-v2-20261118-2306 0.9859 - validation MXH dùng kho mẫu A đã thấy khi huấn luyện nên điểm của TF-IDF quá lạc quan; ĐANG ĐƯỢC CHỌN (tự động theo QD-12); số liệu trên MXH là dữ liệu GIẢ LẬP, chỉ để so sánh tương đối.
 - **Trạng thái:** Hoàn thành
 
 ## 4.6. Bài toán ứng dụng
@@ -1362,6 +1588,7 @@ Bổ sung để khớp tên đề tài "phân loại ... xu hướng của ngư�
 
 **Nhật ký:**
 - [Nam · 2026-11-01 15:01] [Bình luận] (Claude thực hiện trên máy của Nam) Đã chạy thông trên dữ liệu thử; chờ dữ liệu YouTube thật trải ≥ 2 ngày để đánh giá
+- [Nam · 2026-11-18 23:31] [Bình luận] (Claude thực hiện trên máy của Nam) Sửa luật xu hướng (models/trend/trends.py): trước đây 'Mới nổi' không bao giờ xảy ra (chuỗi chỉ chứa ngày có bài nên chủ đề mới bị trả 'Chưa đủ dữ liệu') và cửa sổ 3 ngày gần đây tính theo ngày cuối của riêng chủ đề. Nay dùng cửa sổ quan sát chung của toàn bộ dữ liệu. Có kiểm thử trong pipeline/test_simulate.py.
 
 ## 5. Nhật ký quyết định
 <!-- loại: QD -->
@@ -1445,3 +1672,10 @@ Hiện trạng: pipeline học máy (huấn luyện, dự đoán, thực nghiệ
 
 **Nhật ký:**
 - [Nam · 2026-11-07 17:54] [Bình luận] (Claude thực hiện trên máy của Nam) Lưu ý khi hợp nhất: docstring preprocessing/tokenizer.py ghi ViSoBERT cũng cần tách từ - không đúng. ViSoBERT đọc theo âm tiết (không tách từ); chỉ PhoBERT cần tách từ underthesea. Pipeline ghi điều này trong pipeline_meta.json của từng mô hình (word_segment).
+
+### QD-12 Chọn mô hình theo F1-macro trên tập MXH chung, sau cổng kiểm định
+- **Ngày:** 2026-11-18
+- **Người chốt:** Chưa duyệt (Claude đề xuất khi làm T-34)
+- **Lý do:** F1 trên test của UIT-VSFC/UIT-VSMEC không đo được hiệu năng trên bình luận MXH (PhoBERT quan điểm 0.831 trên UIT nhưng 0.659 trên MXH) và không so được giữa các tập test khác nhau (đề xuất)
+
+Thay cho tiêu chí cũ (F1-macro cao nhất trên test của chính lần huấn luyện, QD-07). Mọi lần huấn luyện được chấm thêm trên cùng tập data/datasets/social/test (model_runs.f1_social). Chọn tự động = f1_social cao nhất trong các lần qua cổng kiểm định (models/sentiment/validate.py): artifact khớp mã băm, F1 hơn mô hình đoán lớp đông nhất ≥ 0,05 (cả trên UIT và MXH), không lớp nào F1 < 0,10, ≥ 90% dự đoán giữ nguyên khi thêm SĐT/email/URL/@mention. Chọn tay (webapp, CLI) cũng phải qua cổng (CLI có --force). Hiện tập MXH là dữ liệu giả lập (DS-05) nên lựa chọn hiện tại chỉ là tạm; khi có nhãn thật (T-16) chạy lại python -m pipeline assess --all là tự chọn lại.

@@ -19,7 +19,7 @@ from security.auth import (ROLES, audit, create_token, hash_password, login_bloc
                            reset_login_failures, validate_password_strength, verify_password)
 from security.detect import redact_for_role
 from storage.database import SessionLocal
-from storage.models import AnalysisResult, AuditLog, CleanPost, ModelRun, PipelineRun, RawPost, Topic, TopicDaily, User
+from storage.models import AnalysisResult, AuditLog, CleanPost, ModelRun, ModelSelection, PipelineRun, RawPost, Topic, TopicDaily, User
 
 router = APIRouter()
 
@@ -293,7 +293,19 @@ def _run_out(r: ModelRun) -> dict:
             "dataset": r.dataset, "dataset_version": r.dataset_version, "params": json.loads(r.params),
             "accuracy": r.accuracy, "f1_macro": r.f1_macro, "precision_macro": r.precision_macro, "recall_macro": r.recall_macro,
             "per_class": json.loads(r.per_class), "confusion": json.loads(r.confusion), "train_seconds": r.train_seconds,
-            "selected": r.selected, "selected_by": r.selected_by, "created_at": r.created_at}
+            "selected": r.selected, "selected_by": r.selected_by, "created_at": r.created_at,
+            # T-34/T-29: F1 trên tập MXH chung + kết quả cổng kiểm định (bỏ chi tiết ma trận MXH cho gọn)
+            "f1_social": r.f1_social, "validation": _validation_out(r.validation), "sealed": bool(r.artifact_digest),
+            "version": r.version}
+
+
+def _validation_out(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    v = json.loads(raw)
+    soc = v.get("social") or {}
+    return {"passed": v.get("passed"), "checks": v.get("checks"),
+            "social": {k: soc.get(k) for k in ("accuracy", "f1_macro", "majority_f1", "per_noise", "n", "synthetic")} if soc else None}
 
 
 @router.get("/models/runs")
@@ -309,10 +321,48 @@ def model_runs(task: str | None = None):
 def select_model(run_id: int, request: Request):
     from models.sentiment.train import select_run
     with SessionLocal() as s:
-        if not s.get(ModelRun, run_id):
+        run = s.get(ModelRun, run_id)
+        if not run:
             raise HTTPException(404, "Không tìm thấy lần huấn luyện")
+        from models.sentiment.validate import passed
+        if not passed(run):  # T-29: không đưa vào dùng mô hình chưa qua cổng kiểm định (artifact lạ, mô hình hỏng...)
+            raise HTTPException(409, "Lần huấn luyện này chưa qua cổng kiểm định - chạy: python -m pipeline assess")
         select_run(run_id, s, by=_user(request)["username"])
         return _run_out(s.get(ModelRun, run_id))
+
+
+class AutoSelectIn(BaseModel):
+    task: str
+
+
+@router.post("/models/auto")
+def auto_select(body: AutoSelectIn):
+    """(Nam, T-34) Bỏ ghim tay: chọn lại theo QD-12 và để các lần huấn luyện sau tự thay nếu tốt hơn."""
+    from models.sentiment.train import select_best
+    if body.task not in ("sentiment", "emotion"):
+        raise HTTPException(400, "task phải là sentiment hoặc emotion")
+    with SessionLocal() as s:
+        code = select_best(body.task, s)
+        if code is None:
+            raise HTTPException(409, "Chưa có lần huấn luyện nào qua cổng kiểm định cho task này")
+        return _run_out(_selected(s, body.task))
+
+
+@router.get("/models/selections")
+def model_selections(task: str | None = None, limit: int = Query(50, ge=1, le=200)):
+    """(Nam, T-34) Lịch sử đổi mô hình đang dùng (mới nhất trước)."""
+    with SessionLocal() as s:
+        q = select(ModelSelection).order_by(ModelSelection.created_at.desc(), ModelSelection.id.desc()).limit(limit)
+        if task:
+            q = q.where(ModelSelection.task == task)
+        rows = list(s.scalars(q))
+        runs = {r.id: r for r in s.scalars(select(ModelRun).where(ModelRun.id.in_({x.run_id for x in rows})))} if rows else {}
+        return [{"id": x.id, "task": x.task, "run_id": x.run_id, "run_code": x.run_code, "previous_run_code": x.previous_run_code,
+                 "mode": x.mode, "by": x.by, "reason": x.reason, "created_at": x.created_at,
+                 "model_name": runs[x.run_id].model_name if x.run_id in runs else None,
+                 "f1_social": runs[x.run_id].f1_social if x.run_id in runs else None,
+                 "still_valid": bool(runs.get(x.run_id) and runs[x.run_id].validation and json.loads(runs[x.run_id].validation).get("passed"))}
+                for x in rows]
 
 
 @router.get("/experiments")
@@ -330,6 +380,7 @@ def experiments():
 STEPS = {  # bước -> vai trò tối thiểu
     "collect": "analyst", "clean": "analyst", "predict": "analyst", "trends": "analyst", "monitor": "analyst", "run": "analyst",
     "datasets": "admin", "train": "admin",
+    "ensemble": "admin", "assess": "admin",  # (Nam, T-34/M-22) nạp mô hình lên GPU -> chung khóa với train
 }
 _procs: dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
@@ -340,6 +391,8 @@ class RunIn(BaseModel):
     task: str | None = None
     model: str | None = None
     epochs: int | None = None
+    extra: str | None = None  # (Nam, T-34) "social" = ghép tập MXH vào train (--extra social)
+    all: bool | None = None  # (Nam, T-34) assess --all
 
 
 @router.get("/pipeline/runs")
@@ -373,7 +426,20 @@ def run_step(body: RunIn, request: Request):
         if body.task not in ("sentiment", "emotion") or body.model not in ("tfidf-lr", "tfidf-svm", "bilstm", "visobert", "phobert"):
             raise HTTPException(400, "Cần task (sentiment/emotion) và model (tfidf-lr/tfidf-svm/bilstm/visobert/phobert)")
         args += ["--task", body.task, "--model", body.model, "--epochs", str(max(1, min(body.epochs or 4, 10)))]
+        if body.extra is not None:
+            if body.extra != "social":
+                raise HTTPException(400, "extra chỉ nhận 'social'")
+            args += ["--extra", "social"]
         key = "train"  # một lần huấn luyện tại một thời điểm (GPU 4GB)
+    elif body.step == "ensemble":
+        if body.task not in ("sentiment", "emotion"):
+            raise HTTPException(400, "Cần task (sentiment/emotion)")
+        args += ["--task", body.task]
+        key = "train"
+    elif body.step == "assess":
+        if body.all:
+            args.append("--all")
+        key = "train"
     with _lock:
         p = _procs.get(key)
         if p and p.poll() is None:
