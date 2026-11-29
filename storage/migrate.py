@@ -22,6 +22,11 @@ UPGRADES = [
     # raw_posts.category do Lâm thêm sau - đảm bảo DB tạo từ bản cũ cũng có cột này
     "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS category VARCHAR(255)",
     "CREATE INDEX IF NOT EXISTS ix_raw_posts_category ON raw_posts (category)",
+    # model_runs: đánh giá miền MXH, cổng kiểm định, mã băm artifact (T-34, T-29)
+    "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS f1_social DOUBLE PRECISION",
+    "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS validation TEXT",
+    "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS artifact_digest VARCHAR(64)",
+    "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS version INTEGER",  # (Nam, T-34) bảng model_selections do create_all tạo
     # Lâm: raw_posts thêm ngữ cảnh bình luận (video, bình luận cha, like, số trả lời)
     "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS video_id VARCHAR(128)",
     "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS parent_id VARCHAR(128)",

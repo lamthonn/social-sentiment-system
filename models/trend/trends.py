@@ -48,15 +48,20 @@ def _topics_for_group(texts: list[str], k: int | None = None) -> tuple[list[list
     return keywords, w.argmax(axis=1).tolist()
 
 
-def classify_trend(daily: dict[date, int]) -> tuple[str, float]:
+def classify_trend(daily: dict[date, int], start: date | None = None, end: date | None = None) -> tuple[str, float]:
+    """start/end: cửa sổ quan sát CHUNG của dữ liệu (ngày đầu/cuối có bài bất kỳ). Thiếu thì lấy theo chính chuỗi.
+    Phải dùng cửa sổ chung: chuỗi chỉ chứa ngày có bài, nên một chủ đề mới (không có ngày nào trước đó)
+    nếu chỉ nhìn chuỗi của nó thì không bao giờ ra "Mới nổi", và chủ đề đã tắt vẫn bị so trên mấy ngày cuối của nó."""
     days = sorted(daily)
-    if len(days) < 2:
+    if not days:
         return "Chưa đủ dữ liệu", 0.0
-    last = days[-1]
+    first, last = start or days[0], end or days[-1]
+    if (last - first).days < 1:
+        return "Chưa đủ dữ liệu", 0.0
     recent_start = last - timedelta(days=RECENT_DAYS - 1)
-    prev_start = max(days[0], recent_start - timedelta(days=PREV_DAYS))
+    prev_start = max(first, recent_start - timedelta(days=PREV_DAYS))
     prev_days = (recent_start - prev_start).days
-    recent = sum(c for d, c in daily.items() if d >= recent_start)
+    recent = sum(c for d, c in daily.items() if recent_start <= d <= last)
     prev = sum(c for d, c in daily.items() if prev_start <= d < recent_start)
     if prev_days <= 0:
         return "Chưa đủ dữ liệu", 0.0
@@ -98,11 +103,12 @@ def hashtag_trends(rows: list[tuple[list[str], date, str | None]], top: int = 20
             cats[t][cat or "Chung"] += 1
     if not daily:
         return []
+    first = min(d for c in daily.values() for d in c)
     last = max(d for c in daily.values() for d in c)
     recent_start = last - timedelta(days=RECENT_DAYS - 1)
     out = []
     for tag, series in daily.items():
-        label, growth = classify_trend(series)
+        label, growth = classify_trend(series, first, last)
         out.append({"hashtag": tag, "total": sum(series.values()), "recent": sum(c for d, c in series.items() if d >= recent_start),
                     "trend_label": label, "growth": round(float(growth), 4), "category": cats[tag].most_common(1)[0][0]})
     return sorted(out, key=lambda x: (-x["recent"], -x["total"]))[:top]
@@ -112,6 +118,9 @@ def analyze(posts: list[dict]) -> list[dict]:
     """posts: [{text, day: date, category, sentiment: 'Tích cực'|'Tiêu cực'|'Trung tính'|None}]
     -> danh sách chủ đề kèm chuỗi theo ngày và phân loại xu hướng."""
     groups: dict[str, list[dict]] = defaultdict(list)
+    if not posts:
+        return []
+    first, last = min(p["day"] for p in posts), max(p["day"] for p in posts)  # cửa sổ quan sát chung
     for p in posts:
         groups[p.get("category") or "Chung"].append(p)
     topics = []
@@ -124,7 +133,7 @@ def analyze(posts: list[dict]) -> list[dict]:
             if not members:
                 continue
             daily = Counter(p["day"] for p in members)
-            label, growth = classify_trend(daily)
+            label, growth = classify_trend(daily, first, last)
             sents = [p["sentiment"] for p in members if p["sentiment"]]
             share = lambda name: round(sents.count(name) / len(sents), 4) if sents else 0.0  # noqa: E731
             daily_sent = defaultdict(Counter)
@@ -133,7 +142,7 @@ def analyze(posts: list[dict]) -> list[dict]:
             topics.append({
                 "category": category, "topic_index": t_idx, "keywords": ", ".join(kw), "size": len(members),
                 "trend_label": label, "growth": round(float(growth), 4),
-                "sentiment_shift": sentiment_shift([(p["day"], p["sentiment"]) for p in members], max(daily)),
+                "sentiment_shift": sentiment_shift([(p["day"], p["sentiment"]) for p in members], last),
                 "positive_share": share("Tích cực"), "negative_share": share("Tiêu cực"), "neutral_share": share("Trung tính"),
                 "daily": [{"day": d, "count": c, "positive": daily_sent[d]["Tích cực"], "negative": daily_sent[d]["Tiêu cực"]}
                           for d, c in sorted(daily.items())],

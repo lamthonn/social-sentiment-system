@@ -1,21 +1,34 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Collapse, Descriptions, Popconfirm, Space, Spin, Table, Tag, Typography, message } from 'antd'
-import { api, type ExperimentInfo, type ModelRunInfo } from './api'
+import { api, modelApi, type ExperimentInfo, type ModelRunInfo, type ModelSelectionInfo } from './api'
 import { TASK_LABEL, fmtTime, pct } from './ui'
 
 const { Text, Paragraph } = Typography
 
 export default function Models({ isAdmin }: { isAdmin: boolean }) {
   const [runs, setRuns] = useState<ModelRunInfo[] | null>(null)
+  const [history, setHistory] = useState<ModelSelectionInfo[]>([])
   const [error, setError] = useState<string | null>(null)
-  const load = () => api.modelRuns().then(setRuns).catch((e) => setError(e.message))
+  const load = () => {
+    api.modelRuns().then(setRuns).catch((e) => setError(e.message))
+    modelApi.selections().then(setHistory).catch(() => setHistory([]))  // viewer không có quyền xem lịch sử -> ẩn
+  }
   useEffect(() => { load() }, [])
 
-  const choose = async (r: ModelRunInfo) => {
+  const afterChange = (code: string, task: string) => {
+    message.success(`Đã chuyển ${TASK_LABEL[task]} sang ${code}. Chạy bước Dự đoán (trang Pipeline) để gán nhãn lại bằng phiên bản này.`, 6)
+    load()
+  }
+  const choose = async (r: { id: number; run_code: string; task: string }) => {
     try {
       await api.selectModel(r.id)
-      message.success(`Đã chọn ${r.model_name} cho ${TASK_LABEL[r.task]}`)
-      load()
+      afterChange(r.run_code, r.task)
+    } catch (e) { message.error((e as Error).message) }
+  }
+  const backToAuto = async (task: string) => {
+    try {
+      const r = await modelApi.autoSelect(task)
+      afterChange(r.run_code, task)
     } catch (e) { message.error((e as Error).message) }
   }
 
@@ -25,26 +38,52 @@ export default function Models({ isAdmin }: { isAdmin: boolean }) {
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Paragraph type="secondary" style={{ margin: 0 }}>
-        Mỗi dòng là một lần huấn luyện, đánh giá trên tập test của bộ dữ liệu. Chỉ số chính là <b>F1-macro</b> (dữ liệu lệch lớp mạnh).
-        Mô hình <Tag color="green">đang dùng</Tag> là mô hình gán nhãn cho dữ liệu thu thập ở bước Dự đoán.
+        Mỗi dòng là một lần huấn luyện. <b>F1 test UIT</b>: trên tập test của bộ dữ liệu gốc. <b>F1 MXH</b>: trên cùng một tập bình luận
+        mạng xã hội cho mọi mô hình. Đây là tiêu chí chọn mô hình (QD-12), và chỉ mô hình <Tag color="blue">qua kiểm định</Tag>
+        (artifact toàn vẹn, không hỏng lớp, bất biến với SĐT/URL) mới được chọn. Mô hình <Tag color="green">đang dùng</Tag> gán nhãn
+        cho dữ liệu thu thập ở bước Dự đoán.
       </Paragraph>
       {(['sentiment', 'emotion'] as const).map((task) => {
         const list = runs.filter((r) => r.task === task)
         const best = Math.max(...list.map((r) => r.f1_macro))
+        const bestSocial = Math.max(...list.map((r) => r.f1_social ?? -1))
+        const cur = list.find((r) => r.selected)
+        const manual = cur && cur.selected_by !== 'auto'
         return (
-          <Card key={task} title={TASK_LABEL[task]} size="small">
+          <Card key={task} title={TASK_LABEL[task]} size="small" extra={cur ? (
+            <Space wrap>
+              <Text type="secondary">Đang dùng:</Text><Text code>{cur.run_code}</Text>
+              {manual ? <Tag color="orange">ghim tay bởi {cur.selected_by}</Tag> : <Tag color="green">tự động (QD-12)</Tag>}
+              {isAdmin && manual && (
+                <Popconfirm title="Bỏ ghim? Hệ thống sẽ chọn phiên bản có F1 MXH cao nhất và tự đổi khi có phiên bản tốt hơn."
+                  onConfirm={() => backToAuto(task)} okText="Về tự động" cancelText="Hủy">
+                  <Button size="small">Về chọn tự động</Button>
+                </Popconfirm>
+              )}
+            </Space>
+          ) : <Tag>chưa có mô hình được chọn</Tag>}>
             <Table<ModelRunInfo>
               rowKey="id" dataSource={list} pagination={false} size="middle"
               expandable={{ expandedRowRender: (r) => <RunDetail r={r} /> }}
               columns={[
-                { title: 'Mô hình', dataIndex: 'model_name', render: (v, r) => <Space>{v}{r.selected && <Tag color="green">đang dùng</Tag>}</Space> },
+                { title: 'Mô hình', dataIndex: 'model_name', render: (v, r) => (
+                  <Space direction="vertical" size={0}>
+                    <Space>{v}{r.selected && <Tag color="green">đang dùng</Tag>}</Space>
+                    <Text type="secondary" style={{ fontSize: 12 }}>{r.run_code}</Text>
+                  </Space>) },
+                { title: 'Phiên bản', dataIndex: 'version', align: 'center', render: (v: number | null) => (v == null ? '-' : <Tag>v{v}</Tag>) },
+                { title: 'Dữ liệu huấn luyện', dataIndex: 'dataset', render: (v: string) => (v.includes('+social') ? 'UIT + MXH' : 'UIT') },
                 { title: 'Accuracy', dataIndex: 'accuracy', align: 'right', render: pct },
-                { title: 'F1-macro', dataIndex: 'f1_macro', align: 'right', render: (v: number) => <Text strong={v === best}>{pct(v)}</Text> },
+                { title: 'F1 test UIT', dataIndex: 'f1_macro', align: 'right', render: (v: number) => <Text strong={v === best}>{pct(v)}</Text> },
+                { title: 'F1 MXH', dataIndex: 'f1_social', align: 'right', render: (v: number | null) => (v == null ? '-' : <Text strong={v === bestSocial}>{pct(v)}</Text>) },
+                { title: 'Kiểm định', dataIndex: 'validation', render: (v: ModelRunInfo['validation']) => (v == null ? <Tag>chưa chấm</Tag>
+                  : v.passed ? <Tag color="blue">đạt</Tag>
+                  : <Tag color="red" title={Object.entries(v.checks).filter(([, c]) => !c.ok).map(([k]) => k).join(', ')}>không đạt</Tag>) },
                 { title: 'Precision', dataIndex: 'precision_macro', align: 'right', render: pct },
                 { title: 'Recall', dataIndex: 'recall_macro', align: 'right', render: pct },
                 { title: 'Thời gian huấn luyện', dataIndex: 'train_seconds', align: 'right', render: (v: number) => (v >= 120 ? `${Math.round(v / 60)} phút` : `${Math.round(v)} giây`) },
                 { title: 'Ngày chạy', dataIndex: 'created_at', render: fmtTime },
-                ...(isAdmin ? [{ title: '', width: 110, render: (_: unknown, r: ModelRunInfo) => (r.selected ? null : (
+                ...(isAdmin ? [{ title: '', width: 110, render: (_: unknown, r: ModelRunInfo) => (r.selected || !r.validation?.passed ? null : (
                   <Popconfirm title="Dùng mô hình này để gán nhãn dữ liệu mới?" onConfirm={() => choose(r)} okText="Chọn" cancelText="Hủy">
                     <Button size="small">Chọn dùng</Button>
                   </Popconfirm>
@@ -54,8 +93,36 @@ export default function Models({ isAdmin }: { isAdmin: boolean }) {
           </Card>
         )
       })}
+      {history.length > 0 && <SelectionHistory items={history} runs={runs} isAdmin={isAdmin} onRevert={choose} />}
       <Experiments />
     </Space>
+  )
+}
+
+// (Nam, T-34) lịch sử đổi mô hình đang dùng + quay lại phiên bản cũ
+function SelectionHistory({ items, runs, isAdmin, onRevert }: {
+  items: ModelSelectionInfo[]; runs: ModelRunInfo[]; isAdmin: boolean; onRevert: (r: { id: number; run_code: string; task: string }) => void
+}) {
+  const current = new Set(runs.filter((r) => r.selected).map((r) => r.id))
+  return (
+    <Card title="Lịch sử đổi mô hình đang dùng" size="small">
+      <Table<ModelSelectionInfo> rowKey="id" size="small" dataSource={items} pagination={{ pageSize: 10, hideOnSinglePage: true }} scroll={{ x: true }}
+        columns={[
+          { title: 'Thời gian', dataIndex: 'created_at', render: fmtTime },
+          { title: 'Bài toán', dataIndex: 'task', render: (v: string) => TASK_LABEL[v] ?? v },
+          { title: 'Chuyển sang', dataIndex: 'run_code', render: (v: string, r) => <Space direction="vertical" size={0}><Text code>{v}</Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>{r.model_name}{r.f1_social != null && ` · F1 MXH ${pct(r.f1_social)}`}</Text></Space> },
+          { title: 'Từ phiên bản', dataIndex: 'previous_run_code', render: (v: string | null) => (v ? <Text code>{v}</Text> : '-') },
+          { title: 'Chế độ', dataIndex: 'mode', render: (v: string, r) => (v === 'auto' ? <Tag color="green">tự động</Tag> : <Tag color="orange">tay · {r.by}</Tag>) },
+          { title: 'Lý do', dataIndex: 'reason' },
+          ...(isAdmin ? [{ title: '', render: (_: unknown, r: ModelSelectionInfo) => (current.has(r.run_id) ? <Tag color="green">đang dùng</Tag>
+            : !r.still_valid ? <Text type="secondary">không còn qua kiểm định</Text> : (
+              <Popconfirm title={`Quay lại ${r.run_code}? (sẽ ghim tay)`} onConfirm={() => onRevert({ id: r.run_id, run_code: r.run_code, task: r.task })}
+                okText="Quay lại" cancelText="Hủy">
+                <Button size="small">Quay lại</Button>
+              </Popconfirm>)) }] : []),
+        ]} />
+    </Card>
   )
 }
 

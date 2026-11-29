@@ -110,6 +110,9 @@ def expand_teencode(text: str) -> str:
     return " ".join(TEENCODE.get(tok, tok) for tok in tokens)
 
 
+_VI_SYLLABLE_RE = re.compile(r"^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnprstvx])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$")
+
+
 def detect_lang(text: str) -> str:
     words = re.findall(r"[^\W\d_]+", text)
     if len(words) < 2:
@@ -117,7 +120,13 @@ def detect_lang(text: str) -> str:
     if any(ch in _VI_CHARS for ch in text):
         return "vi"
     plain = sum(1 for w in words if w in _VI_PLAIN_WORDS)
-    return "vi" if plain / len(words) >= 0.2 else "other"
+    if plain / len(words) >= 0.2:
+        return "vi"
+    # tiếng Việt không dấu: hầu hết từ phải có dạng một âm tiết tiếng Việt (phụ âm đầu + vần + phụ âm cuối hợp lệ).
+    # Từ tiếng Anh thường không khớp (this, amazing, video, great...). Trước đây chỉ dựa vào danh sách từ ngắn ở trên
+    # nên ~60% bình luận không dấu bị gắn "other" và bị loại khỏi phân tích (phát hiện qua experiments/e2e_eval).
+    syl = sum(1 for w in words if _VI_SYLLABLE_RE.match(w.lower()))
+    return "vi" if len(words) >= 3 and syl / len(words) >= 0.75 else "other"
 
 
 def mask_pii(text: str) -> tuple[str, int]:

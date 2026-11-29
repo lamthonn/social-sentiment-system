@@ -52,9 +52,10 @@ Những quyết định này định hình toàn bộ thiết kế. Thay đổi 
 | "Xu hướng của người dùng" là xu hướng chủ đề của cộng đồng | Không lập hồ sơ từng người, không gom theo `author_hash` | Khớp thuyết minh, tránh rủi ro pháp lý |
 | Differential privacy nằm trong phạm vi | Học liên kết (federated) chỉ mô phỏng, tùy chọn | Trả lời CH4, vừa sức hai người |
 | Phân quyền 3 vai trò | Người xem, phân tích viên, quản trị. Phân tích viên chỉ xem văn bản đã che dữ liệu cá nhân | Bảo vệ người bình luận |
-| Mô hình chính | Transformer tiếng Việt (PhoBERT-base-v2, ViSoBERT); mô hình đang dùng là mô hình có F1-macro cao nhất, quản trị có thể chọn tay | Kết quả thực nghiệm (mục 5) |
+| Mô hình chính | Transformer tiếng Việt (PhoBERT-base-v2, ViSoBERT) hoặc kết hợp 2-3 họ mô hình | Kết quả thực nghiệm (mục 4) |
+| Chọn mô hình theo F1 trên tập MXH chung, sau cổng kiểm định (Nam đề xuất, **chờ Lâm duyệt**) | Mọi lần huấn luyện được chấm thêm trên cùng tập `data/datasets/social/test.parquet` (`model_runs.f1_social`). Tự chọn = `f1_social` cao nhất trong các lần qua cổng `models/sentiment/validate.py`: artifact khớp mã băm, F1 hơn mô hình đoán lớp đông nhất ≥ 0,05 (cả UIT và MXH), không lớp nào F1 < 0,10, ≥ 90% dự đoán giữ nguyên khi chèn SĐT/email/URL/@tên. Chọn tay cũng phải qua cổng (CLI có `--force`) | F1 trên test UIT không đo được hiệu năng trên bình luận MXH (PhoBERT quan điểm 0,831 trên UIT nhưng 0,659 trên MXH) và không so được giữa các tập test khác nhau. Tập MXH hiện là **giả lập**, thay bằng nhãn thật rồi chạy `python -m pipeline assess --all` |
 | Chủ đề bản đầu | TF-IDF + NMF theo chủ đề thu thập; xu hướng theo luật 3 ngày so với 7 ngày | BERTopic cần umap/hdbscan chưa có bản cho Python 3.14; luật đơn giản, dễ giải thích, làm mốc so sánh |
-| Một bộ tiền xử lý cho dữ liệu vào mô hình | `preprocessing/text.py` (cả dữ liệu huấn luyện lẫn dữ liệu thu thập). Bộ `cleaner/pipeline/tokenizer` của Lâm chưa được pipeline dùng | Đổi bộ làm sạch thì mọi mô hình phải huấn luyện lại. Chờ Nam và Lâm chốt việc hợp nhất |
+| Một bộ tiền xử lý cho dữ liệu vào mô hình | `preprocessing/text.py` (cả dữ liệu huấn luyện lẫn dữ liệu thu thập). Bộ `cleaner/pipeline/tokenizer` của Lâm chưa được pipeline dùng. Từ 29/11/2026 Lâm phụ trách cả hai bộ và quyết định cách hợp nhất (Nam đề xuất, **chờ Lâm xác nhận**). Điều kiện: giữ che SĐT/email/@tên (phần bảo mật của Nam) và các kiểm thử trong `preprocessing/test_text.py` | Đổi bộ làm sạch thì mọi mô hình phải huấn luyện lại, và tăng `PIPELINE_VERSION`. Bộ của Lâm hiện chưa che dữ liệu cá nhân, chưa lọc spam, ngôn ngữ |
 
 ---
 
@@ -227,7 +228,13 @@ Thay đổi cấu trúc bảng đã có phải thêm câu SQL chạy lại đư�
 
 ### 2.4. Phân tích
 
-**Cảm xúc.** Hai bài toán: quan điểm 3 lớp (UIT-VSFC) và cảm xúc 7 nhãn (UIT-VSMEC). Các mô hình so sánh: TF-IDF + Logistic Regression, TF-IDF + SVM, BiLSTM, PhoBERT-base-v2, ViSoBERT, và LLM cục bộ (Qwen2.5-1.5B) zero/few-shot. Độ đo chính là **F1-macro** vì dữ liệu lệch lớp. Mô hình dùng để gán nhãn dữ liệu mới là mô hình có F1-macro cao nhất cho từng task, trừ khi quản trị chọn tay.
+**Cảm xúc.** Hai bài toán: quan điểm 3 lớp (UIT-VSFC) và cảm xúc 7 nhãn (UIT-VSMEC). Các mô hình so sánh: TF-IDF + Logistic Regression, TF-IDF + SVM, BiLSTM, PhoBERT-base-v2, ViSoBERT, và LLM cục bộ (Qwen2.5-1.5B) zero/few-shot. Độ đo chính là **F1-macro** vì dữ liệu lệch lớp. Mô hình dùng để gán nhãn dữ liệu mới được chọn theo F1-macro trên tập MXH chung, sau cổng kiểm định (mục 1.4), trừ khi quản trị ghim tay.
+
+- **Phiên bản.** Mã lần chạy = tên thư mục artifact = `<task>-<mô hình>-v<số>-<YYYYMMDD-HHMM>`, số phiên bản đếm riêng theo cặp (task, mô hình). Mọi lần đổi mô hình đang dùng ghi vào bảng `model_selections`; trang Mô hình có nút quay về phiên bản cũ hoặc về chọn tự động.
+- **Kết hợp (ensemble).** `python -m pipeline ensemble` lấy trung bình xác suất của 2-3 họ mô hình, chọn thành viên trên tập validation (không bao giờ trên test). Artifact chỉ là `ensemble.json` (mã các thành viên + trọng số).
+- **Thích nghi miền.** `train ... --extra social` ghép thêm dữ liệu MXH (`data/datasets/social/`) khi huấn luyện.
+- **Gán nhãn chủ động.** `python -m pipeline label-queue` xuất CSV những bình luận mô hình phân vân nhất (biên xác suất nhỏ nhất, tối đa 40% mỗi chủ đề, bỏ câu đã gán), chỉ chứa `clean_text` đã che PII, vào `data/datasets/labeling/` (không commit).
+- **Dữ liệu MXH giả lập.** `python -m pipeline simulate` sinh tập có nhãn và luồng 21 ngày (`platform='sim'`) để chạy thử cả chuỗi khi chưa có nhãn thật; `simulate --purge` xóa. Số liệu trên dữ liệu giả lập **không** dùng làm kết quả thật.
 
 Mỗi thư mục mô hình có `pipeline_meta.json` ghi cách đọc đầu vào (`tokenizer`: `spm` hoặc `hf`, `word_segment`, `max_len`):
 
@@ -254,7 +261,7 @@ Kèm chiều cảm xúc: Tích cực hóa / Tiêu cực hóa / Ổn định. K�
 | Dữ liệu | Băm tác giả khi thu thập; che SĐT/email/@tên; `raw_posts.content` mã hóa Fernet (`DATA_ENCRYPTION_KEY`); sao lưu có mã hóa `python -m storage.backup`; bí mật trong `.env`; CSDL chỉ nghe 127.0.0.1 | Xoay vòng khóa; mã hóa toàn ổ đĩa ở máy chủ |
 | Ứng dụng | Đăng nhập JWT, 3 vai trò, mật khẩu PBKDF2-SHA256, chặn dò mật khẩu (5 lần/10 phút), header bảo mật | Làm mới token, xác thực 2 lớp |
 | API | HTTPS (TLS 1.3, chứng chỉ tự ký `security/tls.py`, HSTS); API chỉ nghe 127.0.0.1 sau Vite; mọi route cần quyền; giới hạn tần suất theo IP; kiểm tra đầu vào (Pydantic); chỉ chạy lệnh pipeline cố định | Chứng chỉ do CA cấp + reverse proxy khi triển khai thật |
-| Mô hình | Giám sát trôi phân phối nhãn và độ tin cậy; kiểm tra rò rỉ dataset; thực nghiệm đầu độc dữ liệu và phòng vệ; DP-SGD; mô phỏng học liên kết (FedAvg); kiểm thử độ bền | DP cho toàn bộ Transformer; học liên kết thật nhiều máy; chống trích xuất mô hình |
+| Mô hình | Toàn vẹn artifact: manifest SHA-256 khi huấn luyện, mã băm lưu ở `model_runs.artifact_digest`, kiểm tra trước mỗi lần nạp (joblib/pickle chạy mã khi nạp; `python -m security.integrity seal|verify`); cổng kiểm định trước khi chọn mô hình; giới hạn đầu vào dự đoán 2.000 ký tự; giám sát trôi phân phối nhãn và độ tin cậy; kiểm tra rò rỉ dataset; thực nghiệm đầu độc dữ liệu và phòng vệ; DP-SGD; mô phỏng học liên kết (FedAvg); kiểm thử độ bền | DP cho toàn bộ Transformer; học liên kết thật nhiều máy; chống trích xuất mô hình |
 | Lưu vết | `audit_logs`: đăng nhập, thao tác ghi, xem dữ liệu chi tiết, bị từ chối, vượt giới hạn, token giả/hết hạn | Chính sách thời gian lưu nhật ký |
 | Phát hiện, cảnh báo | `security/detect.py`: luật cửa sổ 10 phút và 24 giờ trên `audit_logs` (dò mật khẩu, dò quyền, token giả, truy xuất hàng loạt, vượt tần suất). Chạy trong bước monitor, hiện ở Tổng quan; chi tiết chỉ quản trị thấy | Phát hiện bất thường theo hồ sơ người dùng; gửi cảnh báo qua email/chat |
 
@@ -314,8 +321,16 @@ python -m pipeline datasets                 # tải + làm sạch UIT-VSFC, UIT-
 python -m pipeline train --task sentiment|emotion --model tfidf-lr|tfidf-svm|bilstm|visobert|phobert [--epochs 4]
 python -m pipeline collect|clean|predict|trends|monitor     # từng bước
 python -m pipeline run                      # cả 5 bước
-python -m pipeline select --task sentiment --run-code <mã>  # chọn tay một mô hình
-python -m experiments.<poisoning|topics_eval|dp|federated|robustness|llm|perf|security_eval>
+python -m pipeline select --task sentiment --run-code <mã>  # chọn tay một mô hình (phải qua cổng kiểm định, hoặc --force)
+python -m pipeline select --task sentiment --auto           # bỏ ghim, về chọn tự động
+python -m pipeline train ... --extra social                 # huấn luyện UIT + dữ liệu MXH (thích nghi miền)
+python -m pipeline assess [--all]                           # chấm f1_social + cổng kiểm định, rồi chọn lại
+python -m pipeline ensemble --task sentiment|emotion        # kết hợp 2-3 họ mô hình
+python -m pipeline label-queue --task sentiment --n 200     # hàng đợi gán nhãn chủ động -> data/datasets/labeling/*.csv
+python -m pipeline simulate [--seed 42] | simulate --purge  # dữ liệu MXH GIẢ LẬP (platform='sim')
+python -m security.integrity seal|verify                    # niêm phong / kiểm tra mã băm artifact mô hình
+python -m models.sentiment.rename_runs [--dry-run]          # một lần: đổi tên thư mục mô hình cũ sang mã mới
+python -m experiments.<poisoning|topics_eval|dp|federated|robustness|llm|perf|security_eval|domain_eval|e2e_eval|labeling_eval>
 python -m storage.backup                    # pg_dump có mã hóa vào data/backups/
 python -m pytest -q                         # kiểm thử Python
 ```
@@ -369,6 +384,31 @@ Các thực nghiệm bổ sung:
 | Đầu độc dữ liệu (T-45) | Đổi 40% nhãn: quan điểm F1 0.7508 → 0.5465 (có phòng vệ 0.5623), cảm xúc 0.5948 → 0.422 (phòng vệ 0.5025) |
 | Học liên kết mô phỏng (T-48) | FedAvg 5 bên, 40 vòng, 3 seed. Quan điểm: tập trung 0.7743, FedAvg IID 0.7522, lệch nhãn mạnh (α=0.1) 0.6652, mỗi bên tự học chỉ 0.3194. Cảm xúc: 0.6182 / 0.5969 / 0.445 / 0.1831. Dữ liệu càng lệch giữa các bên thì kết quả càng kém, nhưng vẫn hơn hẳn mỗi bên tự học |
 
+**Huấn luyện thêm dữ liệu MXH giả lập (R-11…R-22, 23/11/2026).** Cột "F1 MXH" đo trên tập test MXH **giả lập** (DS-05), chỉ để so sánh tương đối giữa các mô hình, **không phải độ chính xác thật**. 17/22 lần huấn luyện qua cổng kiểm định; không đạt là 5 bản v1 ngày 01/11 (ViSoBERT, PhoBERT quan điểm; ViSoBERT, BiLSTM, PhoBERT cảm xúc).
+
+| Lần chạy | Task | Mô hình | Accuracy (test UIT) | F1-macro (test UIT) | F1 MXH (giả lập) |
+|---|---|---|---|---|---|
+| R-11 | Quan điểm | TF-IDF + Logistic Regression | 0.8923 | 0.7550 | 0.7908 |
+| R-12 | Quan điểm | TF-IDF + Linear SVM | 0.9040 | 0.7662 | 0.7617 |
+| R-15 | Quan điểm | BiLSTM | 0.8860 | 0.7576 | 0.6791 |
+| R-17 | Quan điểm | ViSoBERT | 0.9340 | 0.8179 | **0.9066** (đang được chọn) |
+| R-19 | Quan điểm | PhoBERT-base-v2 | 0.9419 | 0.8352 | 0.8890 |
+| R-21 | Quan điểm | Kết hợp PhoBERT + TF-IDF SVM + BiLSTM | 0.9296 | 0.8075 | 0.8804 |
+| R-13 | Cảm xúc | TF-IDF + Logistic Regression | 0.6032 | 0.5831 | 0.7802 |
+| R-14 | Cảm xúc | TF-IDF + Linear SVM | 0.6104 | 0.5836 | 0.8075 |
+| R-16 | Cảm xúc | BiLSTM | 0.5584 | 0.5215 | 0.7337 |
+| R-18 | Cảm xúc | ViSoBERT | 0.6840 | 0.6544 | 0.8568 |
+| R-20 | Cảm xúc | PhoBERT-base-v2 | 0.6522 | 0.6383 | 0.8269 |
+| R-22 | Cảm xúc | Kết hợp TF-IDF LR + PhoBERT | 0.6811 | 0.6619 | **0.8583** (đang được chọn) |
+
+| Thực nghiệm | Kết quả chính (dữ liệu MXH giả lập) |
+|---|---|
+| Lệch miền và thích nghi miền (`domain_eval`) | Chỉ học trên UIT: PhoBERT quan điểm 0,831 trên UIT nhưng 0,659 trên MXH. Ghép dữ liệu MXH nâng F1 MXH quan điểm 0,680 → 0,907 (ViSoBERT), cảm xúc 0,558 → 0,858 (kết hợp). Điểm yếu: câu mỉa mai (accuracy quan điểm 0,577, cảm xúc 0,115, n=26) và câu không dấu (0,813 / 0,643, n=182) |
+| Cả chuỗi (`e2e_eval`) | Làm sạch loại nhầm 5/1.392 bình luận hợp lệ (0,4%); lọc spam bắt 80% (spam không kèm link/SĐT lọt qua); quan điểm F1 0,893, cảm xúc 0,863; xu hướng đúng 4/6 chủ đề, chiều cảm xúc đúng 3/6; bảo mật đầu cuối 12/12 đạt |
+| Gán nhãn tối ưu (`labeling_eval`) | Kết hợp mô hình không hơn mô hình đơn tốt nhất (quan điểm −0,026, cảm xúc +0,001). Cảm xúc: ngưỡng tin cậy 0,6 tự gán 75% bình luận với accuracy 0,955. Gán nhãn chủ động: 600 nhãn đạt F1 MXH bằng 1.000 nhãn chọn ngẫu nhiên (0,764 quan điểm, 0,765 cảm xúc), tiết kiệm 40% công gán |
+
+**Lần thu thập YouTube thật đầu tiên (23/11/2026, máy Nam).** 6 từ khóa × 6 video → 2.970 bình luận, còn 1.422 câu tiếng Việt dùng được sau làm sạch (48%; 35% không phải tiếng Việt). Tỉ lệ dự đoán độ tin cậy thấp: quan điểm 4,1% (giả lập 0,9%), cảm xúc 48,6% (giả lập 26%), nên số trên dữ liệu giả lập là lạc quan, nhất là cảm xúc. Chưa có nhãn thật để đo F1.
+
 Giới hạn: DP-SGD và học liên kết toàn bộ Transformer chưa làm được vì GPU 4 GB không đủ bộ nhớ; các thực nghiệm DP và gom chủ đề dùng embedding ViSoBERT **tiền huấn luyện, đóng băng** để bảo đảm DP có ý nghĩa.
 
 ---
@@ -380,7 +420,9 @@ Giới hạn: DP-SGD và học liên kết toàn bộ Transformer chưa làm đ�
 **Chưa có:**
 
 - **Dữ liệu thật.** Chưa có dữ liệu YouTube thu thập đủ lâu. TikTok chờ key.
-- **Dữ liệu gán nhãn từ bình luận thật.** Mô hình đang học trên phản hồi sinh viên (UIT-VSFC) nên lệch miền khi gặp bình luận mạng xã hội; giám sát đã đo JS = 0.32. Cần gán nhãn khoảng 1.000–2.000 bình luận YouTube (cả Nam và Lâm cùng gán một phần chung để đo độ đồng thuận), rồi huấn luyện lại và đánh giá trên tập test YouTube riêng.
+- **Dữ liệu gán nhãn từ bình luận thật.** Mô hình đang học trên phản hồi sinh viên (UIT-VSFC) nên lệch miền khi gặp bình luận mạng xã hội; giám sát đã đo JS = 0.32. Cần gán nhãn khoảng 1.000–2.000 bình luận YouTube (cả Nam và Lâm cùng gán một phần chung để đo độ đồng thuận), rồi huấn luyện lại và đánh giá trên tập test YouTube riêng. Đã có hàng đợi gán nhãn chủ động (`label-queue`, đã xuất 2 × 200 câu); còn thiếu trang "Gán nhãn" trong webapp (hai người gán độc lập, tính Cohen's kappa) và hướng dẫn gán nhãn có ví dụ. Có nhãn thật thì ghi đè `data/datasets/social/{train,validation,test}.parquet`, chạy `python -m pipeline assess --all` và `python -m pipeline simulate --purge`.
+- **Tách dữ liệu giả lập khỏi dữ liệu thật** ở bước monitor và trends: hiện hai bước này trộn `platform='sim'` với `youtube` nên che mất độ lệch.
+- **Duyệt tiêu chí chọn mô hình** theo F1 MXH (mục 1.4).
 - **Dự đoán xu hướng thật** (mục 2.4) và BERTopic.
 - **Chốt các vấn đề mở:** nền tảng và lĩnh vực áp dụng (ví dụ giá điện, giá vàng, thương hiệu), cách gán nhãn (ai, bao nhiêu mẫu), tiêu chí định lượng thế nào là một xu hướng, cơ sở pháp lý và thời gian lưu dữ liệu (rà soát tuân thủ Luật 91/2025/QH15), phân công lại phần việc thuyết minh giao cho Nguyễn Viết Doanh, và cập nhật thuyết minh theo các quyết định ở mục 1.4.
 - **Hợp nhất hai bộ tiền xử lý** (xem mục 1.4).
@@ -411,8 +453,8 @@ Hai người, mỗi người một Claude, làm song song trên các module riê
 
 | Người | Phụ trách | Thư mục / file |
 |---|---|---|
-| **Lâm** | Thu thập, lưu trữ thô, hạ tầng chạy | `collector/`, `preprocessing/cleaner.py`, `teencode.py`, `tokenizer.py`, `pipeline.py`, `tests/`, `run.py`, `start.bat`, `docker-compose.yml`, trang Thu thập (`CollectorConfig.tsx`, `PostsTable.tsx`, `VideosTab.tsx`) |
-| **Nam** | Học máy, phân tích, an ninh, webapp | `preprocessing/text.py`, `pipeline/`, `models/`, `experiments/`, `security/`, `api/app_routes.py`, `api/security_mw.py`, `storage/migrate.py`, `storage/backup.py`, các trang webapp còn lại, `tools/` |
+| **Lâm** | Thu thập, xử lý dữ liệu (làm sạch, tiền xử lý), lưu trữ thô, hạ tầng chạy | `collector/`, `preprocessing/` (cả `text.py`, trừ phần che PII), bước `collect` và `clean` trong `pipeline/steps.py`, `pipeline/datasets.py`, `tests/`, `run.py`, `start.bat`, `docker-compose.yml`, trang Thu thập (`CollectorConfig.tsx`, `PostsTable.tsx`, `VideosTab.tsx`) |
+| **Nam** | 4 phần: mô hình, gán nhãn, dự đoán, bảo mật (kèm xu hướng, giám sát và webapp của các phần này) | `models/`, `experiments/`, `security/` (gồm che PII `mask_pii` trong `preprocessing/text.py`), `pipeline/` trừ bước `collect`/`clean` và `datasets.py`, `api/app_routes.py`, `api/security_mw.py`, `storage/migrate.py`, `storage/backup.py`, các trang webapp còn lại |
 
 Ranh giới giữa hai phần là **bảng CSDL** và **API**. Đổi những thứ này là đổi "hợp đồng" và phải báo người kia: các cột của `raw_posts` (Lâm ghi, Nam đọc), việc băm tác giả, việc mã hóa `content`.
 
@@ -438,6 +480,5 @@ experiments/     thực nghiệm bổ sung (kết quả: data/experiments/*.json
 api/             FastAPI (main.py: thu thập; app_routes.py: webapp; security_mw.py: phân quyền)
 frontend/        webapp React + Ant Design (Vite)
 tests/           kiểm thử pytest cho collector và bộ tiền xử lý của Lâm
-tools/           công cụ quản lý dự án đọc PROJECT.md cũ (không còn dùng được, xem LICH_SU_CHINH_SUA.md)
 data/            dataset, mô hình, log, sao lưu (không commit)
 ```

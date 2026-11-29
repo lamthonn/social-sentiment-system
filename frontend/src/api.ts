@@ -270,6 +270,11 @@ export interface ModelRunInfo {
   dataset_version: string; params: Record<string, unknown>; accuracy: number; f1_macro: number; precision_macro: number
   recall_macro: number; per_class: Record<string, { precision: number; recall: number; f1: number; support: number }>
   confusion: { labels: string[]; matrix: number[][] }; train_seconds: number; selected: boolean; created_at: string
+  // (Nam, T-34/T-29) F1 trên tập MXH chung, cổng kiểm định, artifact đã niêm phong
+  f1_social: number | null; sealed: boolean
+  validation: { passed: boolean; checks: Record<string, { ok: boolean } & Record<string, unknown>>
+    social: { accuracy: number; f1_macro: number; majority_f1: number; n: number; synthetic: boolean
+      per_noise: Record<string, { n: number; accuracy: number }> } | null } | null
 }
 
 export interface PipelineRunInfo {
@@ -286,3 +291,17 @@ export interface ExperimentInfo {
 
 export interface UserInfo { id: number; username: string; role: Role; is_active: boolean; created_at: string }
 export interface AuditItem { id: number; at: string; username: string | null; action: string; detail: string | null; ip: string | null; success: boolean }
+
+// (Nam, T-34) quản lý phiên bản / chọn mô hình - khai báo bổ sung (gộp interface của TypeScript), không sửa phần trên
+export interface ModelRunInfo { version: number | null; selected_by: string | null }
+export interface ModelSelectionInfo {
+  id: number; task: 'sentiment' | 'emotion'; run_id: number; run_code: string; previous_run_code: string | null
+  mode: 'auto' | 'manual'; by: string; reason: string | null; created_at: string
+  model_name: string | null; f1_social: number | null; still_valid: boolean
+}
+export interface RunStepBody { step: string; task?: string; model?: string; epochs?: number; extra?: 'social'; all?: boolean }
+export const modelApi = {
+  autoSelect: (task: string) => request<ModelRunInfo>('/models/auto', { method: 'POST', body: JSON.stringify({ task }) }),
+  selections: (task?: string) => request<ModelSelectionInfo[]>(`/models/selections?${qs({ task })}`),
+  runStep: (body: RunStepBody) => request<{ started: string }>('/pipeline/run', { method: 'POST', body: JSON.stringify(body) }),
+}

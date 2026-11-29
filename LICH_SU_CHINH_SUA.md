@@ -15,6 +15,28 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-11-29 · Nam (cùng Claude) · Xóa `tools/`, chia lại phạm vi: Nam chỉ giữ mô hình, gán nhãn, dự đoán, bảo mật
+- **Sửa gì:** Xóa thư mục `tools/` (công cụ quản lý đọc `PROJECT.md` đã xóa, không còn chạy được). Chia lại phạm vi trong `TONG_QUAN.md` mục 6 và `CLAUDE.md`: Nam chỉ phụ trách 4 phần mô hình, gán nhãn, dự đoán, bảo mật; **thu thập và xử lý dữ liệu ưu tiên dùng code của Lâm**, Lâm phụ trách cả `preprocessing/text.py`, bước `collect`/`clean` và `pipeline/datasets.py`. Phần che SĐT/email/@tên (`mask_pii`) vẫn là phần bảo mật của Nam.
+- **File chính:** `tools/` (xóa), `TONG_QUAN.md` (mục 1.4, 6, 7), `CLAUDE.md`
+- **Ghi chú:**
+  - Lâm: xác nhận việc nhận phần xử lý dữ liệu trong PR. Pipeline học máy vẫn dùng `preprocessing/text.py`, chưa đổi code.
+  - Khi hợp nhất hai bộ làm sạch: bộ `cleaner` hiện chưa che dữ liệu cá nhân, chưa lọc spam/ngôn ngữ, chưa chuẩn dấu thanh, và từ điển teencode đổi cả `t`, `h`, `r` (dễ đổi nhầm). Đổi bộ làm sạch thì phải tăng `PIPELINE_VERSION` và huấn luyện lại mọi mô hình; báo Nam trước.
+
+## 2026-11-29 · Nam (cùng Claude) · T-34/T-29/T-16: dữ liệu MXH giả lập, chọn mô hình theo F1 MXH, toàn vẹn artifact; ghép `main`
+- **Sửa gì:**
+  - **Dữ liệu MXH giả lập** (`pipeline/simulate.py`, `platform='sim'`) để chạy thử cả chuỗi khi chưa có nhãn thật; huấn luyện thêm dữ liệu MXH (`train --extra social`).
+  - **Chọn mô hình theo F1 trên tập MXH chung** (`model_runs.f1_social`) sau **cổng kiểm định** (`models/sentiment/validate.py`); lệnh `assess`, `select --auto`. Tiêu chí ở `TONG_QUAN.md` mục 1.4, **chờ Lâm duyệt**.
+  - **Kết hợp mô hình** (`models/sentiment/ensemble.py`, `pipeline ensemble`), **hàng đợi gán nhãn chủ động** (`pipeline/labeling.py`, `pipeline label-queue`).
+  - **Toàn vẹn artifact** (`security/integrity.py`): manifest SHA-256, kiểm tra trước mỗi lần nạp mô hình; mô hình chưa niêm phong bị từ chối nạp.
+  - **Phiên bản mô hình** `<task>-<mô hình>-v<số>-<YYYYMMDD-HHMM>` và lịch sử đổi mô hình (bảng `model_selections`); trang Mô hình có nút quay lại phiên bản cũ, huấn luyện, kết hợp, chấm lại.
+  - Thực nghiệm mới `domain_eval`, `e2e_eval`, `labeling_eval`; kết quả R-11…R-22 (trên dữ liệu MXH **giả lập**) chép vào `TONG_QUAN.md` mục 4.
+  - Ghép `origin/main` (gộp tài liệu của Lâm): đồng ý bỏ `PROJECT.md`, `team/`; nội dung mới của Nam trong `PROJECT.md` đã chuyển vào `TONG_QUAN.md`. Xung đột `storage/models.py`, `storage/migrate.py` giữ cả hai phần.
+- **File chính:** `pipeline/simulate.py`, `pipeline/labeling.py`, `models/sentiment/{validate,ensemble,rename_runs}.py`, `models/sentiment/{train,predict}.py`, `security/integrity.py`, `api/app_routes.py`, `frontend/src/{Models,Pipeline}.tsx`, `storage/models.py` (cột `ModelRun.f1_social`, `validation`, `artifact_digest`, `version`; bảng `ModelSelection`), `storage/migrate.py`
+- **Ghi chú:** Lâm, sau khi ghép:
+  - Chạy `python -m storage.migrate`.
+  - Nếu máy có mô hình đã huấn luyện: chạy `python -m models.sentiment.rename_runs --dry-run`, rồi bỏ `--dry-run`, rồi `python -m security.integrity seal`.
+  - Bước monitor và trends hiện trộn dữ liệu `sim` với `youtube`. Nếu đã chạy `simulate`, xóa bằng `python -m pipeline simulate --purge` trước khi xem số liệu thật.
+
 ## 2026-11-25 · Lâm (cùng Claude) · Đưa từ khóa và kênh theo dõi mặc định vào dữ liệu khởi tạo
 - **Sửa gì:** Cấu hình thu thập mặc định (5 từ khóa, 11 kênh theo dõi, trong đó VTV24 và Báo Tuổi Trẻ ở trạng thái tắt) nằm trong `config/collector_seed.json`. `python -m storage.migrate` (cũng chạy trong `start.bat`) nạp file này vào DB mới. Chỉ nạp vào bảng **đang trống** (`search_queries`, `tracked_channels` kiểm tra riêng), nên máy đã có cấu hình hoặc đã xóa có chủ ý không bị ghi đè, chạy lại không nhân đôi. Muốn đổi mặc định thì sửa file JSON, không cần sửa code. Đổi mặc định `COLLECTOR_POLL_INTERVAL_MINUTES` trong `.env.example` từ 60 sang 180 (lý do ở mục trước, về quota).
 - **File chính:** `config/collector_seed.json` (mới), `storage/seed.py` (mới), `storage/migrate.py` (gọi seed ở cuối `migrate()`), `.env.example`, `tests/test_seed.py` (mới, 2 test)

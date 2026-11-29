@@ -183,7 +183,13 @@ def step_monitor(by: str = "cli") -> None:
                 continue
             pred_dist = Counter(r[0] for r in rows)
             meta = json.loads((DATASETS_DIR / ds / "meta.json").read_text(encoding="utf-8"))
-            train_dist = meta["splits"]["train"]["labels"]
+            train_dist = Counter(meta["splits"]["train"]["labels"])
+            sel = s.scalars(select(ModelRun).where(ModelRun.task == task, ModelRun.selected.is_(True))).first()
+            social_meta = DATASETS_DIR / "social" / "meta.json"
+            if sel and "+social" in sel.dataset and social_meta.exists():  # mô hình học trên UIT + MXH -> so với phân phối tập ghép
+                sm = json.loads(social_meta.read_text(encoding="utf-8"))["splits"]["train"]
+                train_dist.update(sm["sentiment_labels"] if task == "sentiment" else sm["labels"])
+            train_dist = dict(train_dist)
             jsd = round(_js_distance(pred_dist, train_dist), 4)
             low_conf = round(sum(r[1] < 0.5 for r in rows) / len(rows), 4)
             info[task] = {"predicted_7d": dict(pred_dist), "train_distribution": train_dist, "js_distance": jsd, "low_confidence_ratio": low_conf}

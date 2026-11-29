@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, InputNumber, Select, Space, Steps, Table, Tag, Typography, message } from 'antd'
-import { api, type PipelineRunInfo, type PipelineRunsResponse, type Role } from './api'
+import { Button, Card, Checkbox, InputNumber, Popconfirm, Select, Space, Steps, Table, Tag, Typography, message } from 'antd'
+import { api, modelApi, type PipelineRunInfo, type PipelineRunsResponse, type Role, type RunStepBody } from './api'
 import { RUN_STATUS, STEP_LABEL, fmtTime } from './ui'
 
 const { Text, Paragraph } = Typography
@@ -13,7 +13,7 @@ const FLOW = [
 export default function Pipeline({ role }: { role: Role }) {
   const [data, setData] = useState<PipelineRunsResponse | null>(null)
   const [page, setPage] = useState(1)
-  const [train, setTrain] = useState({ task: 'sentiment', model: 'tfidf-lr', epochs: 4 })
+  const [train, setTrain] = useState({ task: 'sentiment', model: 'tfidf-lr', epochs: 4, social: true })
   const load = useCallback(() => api.pipelineRuns(page).then(setData).catch((e) => message.error(e.message)), [page])
 
   useEffect(() => { load() }, [load])
@@ -24,9 +24,9 @@ export default function Pipeline({ role }: { role: Role }) {
     return () => clearInterval(t)
   }, [data, load])
 
-  const run = async (body: { step: string; task?: string; model?: string; epochs?: number }) => {
+  const run = async (body: RunStepBody) => {
     try {
-      await api.runStep(body)
+      await modelApi.runStep(body)
       message.success(`Đã bắt đầu: ${STEP_LABEL[body.step] ?? body.step}`)
       setTimeout(load, 800)
     } catch (e) { message.error((e as Error).message) }
@@ -59,8 +59,21 @@ export default function Pipeline({ role }: { role: Role }) {
               options={[{ value: 'tfidf-lr', label: 'TF-IDF + Logistic Regression' }, { value: 'tfidf-svm', label: 'TF-IDF + Linear SVM' }, { value: 'bilstm', label: 'BiLSTM (vài phút)' },
                 { value: 'visobert', label: 'ViSoBERT (GPU, vài chục phút)' }, { value: 'phobert', label: 'PhoBERT-base-v2 (GPU, vài chục phút)' }]} />
             {['visobert', 'phobert'].includes(train.model) &&<InputNumber min={1} max={10} value={train.epochs} addonAfter="epoch" onChange={(v) => setTrain({ ...train, epochs: v ?? 4 })} />}
-            <Button type="primary" loading={busy('train')} onClick={() => run({ step: 'train', ...train })}>Huấn luyện</Button>
+            <Checkbox checked={train.social} onChange={(e) => setTrain({ ...train, social: e.target.checked })}>Ghép thêm tập MXH (thích nghi miền)</Checkbox>
+            <Button type="primary" loading={busy('train')} onClick={() => run({ step: 'train', task: train.task, model: train.model, epochs: train.epochs, ...(train.social ? { extra: 'social' as const } : {}) })}>Huấn luyện</Button>
           </Space>
+          <Space wrap style={{ marginTop: 12 }}>
+            <Text type="secondary">Sau khi huấn luyện:</Text>
+            <Button loading={busy('train')} onClick={() => run({ step: 'ensemble', task: train.task })}>Tạo mô hình kết hợp (ensemble) cho bài toán đang chọn</Button>
+            <Popconfirm title="Chấm lại F1 MXH + cổng kiểm định cho MỌI lần huấn luyện (vài phút, dùng GPU)?" okText="Chạy" cancelText="Hủy"
+              onConfirm={() => run({ step: 'assess', all: true })}>
+              <Button loading={busy('train')}>Chấm lại tất cả mô hình</Button>
+            </Popconfirm>
+          </Space>
+          <Paragraph type="secondary" style={{ margin: '12px 0 0' }}>
+            Mỗi lần huấn luyện tạo một phiên bản mới <Text code>{'<bài toán>-<mô hình>-v<số>-<ngày giờ>'}</Text>, không ghi đè phiên bản cũ.
+            Huấn luyện, kết hợp và chấm lại dùng chung GPU nên chạy lần lượt từng việc. Chọn phiên bản đang dùng ở trang Mô hình.
+          </Paragraph>
         </Card>
       )}
 
