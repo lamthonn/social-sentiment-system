@@ -27,6 +27,12 @@ UPGRADES = [
     "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS validation TEXT",
     "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS artifact_digest VARCHAR(64)",
     "ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS version INTEGER",  # (Nam, T-34) bảng model_selections do create_all tạo
+    # Lâm: raw_posts thêm ngữ cảnh bình luận (video, bình luận cha, like, số trả lời)
+    "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS video_id VARCHAR(128)",
+    "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS parent_id VARCHAR(128)",
+    "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS like_count INTEGER",
+    "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS reply_count INTEGER",
+    "CREATE INDEX IF NOT EXISTS ix_raw_posts_video_id ON raw_posts (video_id)",
 ]
 
 
@@ -35,6 +41,10 @@ def migrate() -> None:
     with engine.begin() as conn:
         for sql in UPGRADES:
             conn.execute(text(sql))
+    # Lâm: nạp từ khóa/kênh theo dõi mặc định vào DB mới (chỉ khi bảng trống)
+    from storage.seed import seed_collector
+
+    seed_collector()
 
 
 if __name__ == "__main__":

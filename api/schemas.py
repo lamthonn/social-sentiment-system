@@ -62,6 +62,25 @@ class TrackedVideoOut(BaseModel):
     created_at: datetime
 
 
+class TrackedChannelIn(BaseModel):
+    channel_id: str  # chấp nhận UCxxxx, URL kênh hoặc @handle - server tự đổi sang UCxxxx
+    label: str | None = None
+    max_videos: int = 10
+    enabled: bool = True
+
+
+class TrackedChannelOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    platform: str
+    channel_id: str
+    label: str | None
+    max_videos: int
+    enabled: bool
+    created_at: datetime
+
+
 class SchedulerStatusOut(BaseModel):
     enabled: bool
     poll_interval_minutes: int
@@ -70,3 +89,47 @@ class SchedulerStatusOut(BaseModel):
 
 class SchedulerToggleIn(BaseModel):
     enabled: bool
+
+
+# ===== Lâm: xem video đã thu thập và số liệu theo thời gian =====
+class VideoOut(BaseModel):
+    platform: str
+    video_id: str
+    title: str
+    channel_title: str | None
+    published_at: datetime | None
+    view_count: int | None  # lần chụp số liệu gần nhất; None nếu chưa có hoặc nền tảng ẩn
+    like_count: int | None
+    comment_count: int | None
+    captured_at: datetime | None
+    collected_comments: int  # số bình luận đã lưu trong raw_posts
+
+
+class VideoListResponse(BaseModel):
+    items: list[VideoOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class VideoSnapshotOut(BaseModel):
+    captured_at: datetime
+    view_count: int | None
+    like_count: int | None
+    comment_count: int | None
+
+
+class VideoTopCommentOut(BaseModel):
+    post_id: str
+    text: str | None  # clean_text (đã che PII); None nếu bình luận chưa qua bước làm sạch
+    like_count: int | None
+    reply_count: int | None
+    is_reply: bool
+
+
+class VideoDetailOut(BaseModel):
+    video: VideoOut
+    description: str | None
+    tags: list[str]
+    snapshots: list[VideoSnapshotOut]
+    top_comments: list[VideoTopCommentOut]
