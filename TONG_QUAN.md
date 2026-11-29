@@ -55,7 +55,7 @@ Những quyết định này định hình toàn bộ thiết kế. Thay đổi 
 | Mô hình chính | Transformer tiếng Việt (PhoBERT-base-v2, ViSoBERT) hoặc kết hợp 2-3 họ mô hình | Kết quả thực nghiệm (mục 4) |
 | Chọn mô hình theo F1 trên tập MXH chung, sau cổng kiểm định (Nam đề xuất, **chờ Lâm duyệt**) | Mọi lần huấn luyện được chấm thêm trên cùng tập `data/datasets/social/test.parquet` (`model_runs.f1_social`). Tự chọn = `f1_social` cao nhất trong các lần qua cổng `models/sentiment/validate.py`: artifact khớp mã băm, F1 hơn mô hình đoán lớp đông nhất ≥ 0,05 (cả UIT và MXH), không lớp nào F1 < 0,10, ≥ 90% dự đoán giữ nguyên khi chèn SĐT/email/URL/@tên. Chọn tay cũng phải qua cổng (CLI có `--force`) | F1 trên test UIT không đo được hiệu năng trên bình luận MXH (PhoBERT quan điểm 0,831 trên UIT nhưng 0,659 trên MXH) và không so được giữa các tập test khác nhau. Tập MXH hiện là **giả lập**, thay bằng nhãn thật rồi chạy `python -m pipeline assess --all` |
 | Chủ đề bản đầu | TF-IDF + NMF theo chủ đề thu thập; xu hướng theo luật 3 ngày so với 7 ngày | BERTopic cần umap/hdbscan chưa có bản cho Python 3.14; luật đơn giản, dễ giải thích, làm mốc so sánh |
-| Một bộ tiền xử lý cho dữ liệu vào mô hình | `preprocessing/text.py` (cả dữ liệu huấn luyện lẫn dữ liệu thu thập). Bộ `cleaner/pipeline/tokenizer` của Lâm chưa được pipeline dùng | Đổi bộ làm sạch thì mọi mô hình phải huấn luyện lại. Chờ Nam và Lâm chốt việc hợp nhất |
+| Một bộ tiền xử lý cho dữ liệu vào mô hình | `preprocessing/text.py` (cả dữ liệu huấn luyện lẫn dữ liệu thu thập). Bộ `cleaner/pipeline/tokenizer` của Lâm chưa được pipeline dùng. Từ 29/11/2026 Lâm phụ trách cả hai bộ và quyết định cách hợp nhất (Nam đề xuất, **chờ Lâm xác nhận**). Điều kiện: giữ che SĐT/email/@tên (phần bảo mật của Nam) và các kiểm thử trong `preprocessing/test_text.py` | Đổi bộ làm sạch thì mọi mô hình phải huấn luyện lại, và tăng `PIPELINE_VERSION`. Bộ của Lâm hiện chưa che dữ liệu cá nhân, chưa lọc spam, ngôn ngữ |
 
 ---
 
@@ -453,8 +453,8 @@ Hai người, mỗi người một Claude, làm song song trên các module riê
 
 | Người | Phụ trách | Thư mục / file |
 |---|---|---|
-| **Lâm** | Thu thập, lưu trữ thô, hạ tầng chạy | `collector/`, `preprocessing/cleaner.py`, `teencode.py`, `tokenizer.py`, `pipeline.py`, `tests/`, `run.py`, `start.bat`, `docker-compose.yml`, trang Thu thập (`CollectorConfig.tsx`, `PostsTable.tsx`, `VideosTab.tsx`) |
-| **Nam** | Học máy, phân tích, an ninh, webapp | `preprocessing/text.py`, `pipeline/`, `models/`, `experiments/`, `security/`, `api/app_routes.py`, `api/security_mw.py`, `storage/migrate.py`, `storage/backup.py`, các trang webapp còn lại, `tools/` |
+| **Lâm** | Thu thập, xử lý dữ liệu (làm sạch, tiền xử lý), lưu trữ thô, hạ tầng chạy | `collector/`, `preprocessing/` (cả `text.py`, trừ phần che PII), bước `collect` và `clean` trong `pipeline/steps.py`, `pipeline/datasets.py`, `tests/`, `run.py`, `start.bat`, `docker-compose.yml`, trang Thu thập (`CollectorConfig.tsx`, `PostsTable.tsx`, `VideosTab.tsx`) |
+| **Nam** | 4 phần: mô hình, gán nhãn, dự đoán, bảo mật (kèm xu hướng, giám sát và webapp của các phần này) | `models/`, `experiments/`, `security/` (gồm che PII `mask_pii` trong `preprocessing/text.py`), `pipeline/` trừ bước `collect`/`clean` và `datasets.py`, `api/app_routes.py`, `api/security_mw.py`, `storage/migrate.py`, `storage/backup.py`, các trang webapp còn lại |
 
 Ranh giới giữa hai phần là **bảng CSDL** và **API**. Đổi những thứ này là đổi "hợp đồng" và phải báo người kia: các cột của `raw_posts` (Lâm ghi, Nam đọc), việc băm tác giả, việc mã hóa `content`.
 
@@ -480,6 +480,5 @@ experiments/     thực nghiệm bổ sung (kết quả: data/experiments/*.json
 api/             FastAPI (main.py: thu thập; app_routes.py: webapp; security_mw.py: phân quyền)
 frontend/        webapp React + Ant Design (Vite)
 tests/           kiểm thử pytest cho collector và bộ tiền xử lý của Lâm
-tools/           công cụ quản lý dự án đọc PROJECT.md cũ (không còn dùng được, xem LICH_SU_CHINH_SUA.md)
 data/            dataset, mô hình, log, sao lưu (không commit)
 ```

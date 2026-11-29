@@ -17,7 +17,7 @@ Code comments, docstrings, log messages, API error messages and UI strings are i
 Two people, Nam and Lâm, each vibe-code with their own Claude. Ownership and conventions are in `TONG_QUAN.md` section 6. In short:
 
 - **Identify the user.** Use what they say, or `git config user.name`: `namtruong03`/`nambanhboi` → Nam, `Vũ Vương Lâm`/`lamthonn` → Lâm. Ask if unclear.
-- **Stay in the user's own modules.** Lâm: collection, raw storage, run infrastructure (`collector/`, `preprocessing/cleaner.py` etc., `tests/`, `run.py`, `start.bat`, `docker-compose.yml`, the Collector config page). Nam: ML, analysis, security, webapp (`preprocessing/text.py`, `pipeline/`, `models/`, `experiments/`, `security/`, `api/app_routes.py`, `api/security_mw.py`, other frontend pages). Ask before editing the other person's files and say so in the PR.
+- **Stay in the user's own modules.** Lâm: collection and data processing, raw storage, run infrastructure (`collector/`, all of `preprocessing/` except PII masking, the `collect`/`clean` steps in `pipeline/steps.py`, `pipeline/datasets.py`, `tests/`, `run.py`, `start.bat`, `docker-compose.yml`, the Collector config page). Nam (since 2026-11-29) only owns 4 areas: models, labeling, prediction and security (`models/`, `experiments/`, `security/`, PII masking in `preprocessing/text.py`, the rest of `pipeline/`, `api/app_routes.py`, `api/security_mw.py`, other frontend pages). For crawling and cleaning, prefer Lâm's code; don't extend it on Nam's side. Ask before editing the other person's files and say so in the PR.
 - **Shared files** (`storage/models.py`, `storage/migrate.py`, `api/main.py`, `api/security_mw.py`, `config/settings.py`, `.env.example`, `requirements.txt`, `frontend/src/App.tsx`, `frontend/src/api.ts`, `Makefile`, this file): append only at the end of your own section, never reorder or reformat. `UPGRADES` SQL must be idempotent. A new endpoint needs a line in `api/security_mw.py` `RULES`, otherwise it is admin-only.
 - **One branch per task** (`nam/T-xx-...`, `lam/T-xx-...`), merged into `main` via PR. Merge `origin/main` at the start of each session. Never force-push, never commit `.env`. Commit messages start with `Nam:` or `Lâm:`.
 - **Don't build a second version of something the other person owns.** The two preprocessing modules are the known case: only `preprocessing/text.py` feeds models; merging them is undecided (`TONG_QUAN.md` section 1.4).
@@ -28,7 +28,6 @@ Two people, Nam and Lâm, each vibe-code with their own Claude. Ownership and co
 - Keep `TONG_QUAN.md` current when design, schema, commands or results change (training runs go in its results table).
 - **Every change to the project gets a new entry at the top of `LICH_SU_CHINH_SUA.md`**: date, who (Nam or Lâm, "cùng Claude" if Claude did it), what changed, main files, and anything the other person must do (run migrate, add `.env` variables). Add the entry in the same change, never edit older entries.
 - Mark your own suggestions "(đề xuất)" and write "Chưa có trong thuyết minh" where the proposal (`TM_final.docx`) is silent.
-- `tools/` read and wrote the deleted `PROJECT.md` and no longer works; leave it unless asked.
 
 ## Commands
 

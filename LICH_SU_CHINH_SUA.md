@@ -15,6 +15,13 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-11-29 · Nam (cùng Claude) · Xóa `tools/`, chia lại phạm vi: Nam chỉ giữ mô hình, gán nhãn, dự đoán, bảo mật
+- **Sửa gì:** Xóa thư mục `tools/` (công cụ quản lý đọc `PROJECT.md` đã xóa, không còn chạy được). Chia lại phạm vi trong `TONG_QUAN.md` mục 6 và `CLAUDE.md`: Nam chỉ phụ trách 4 phần mô hình, gán nhãn, dự đoán, bảo mật; **thu thập và xử lý dữ liệu ưu tiên dùng code của Lâm**, Lâm phụ trách cả `preprocessing/text.py`, bước `collect`/`clean` và `pipeline/datasets.py`. Phần che SĐT/email/@tên (`mask_pii`) vẫn là phần bảo mật của Nam.
+- **File chính:** `tools/` (xóa), `TONG_QUAN.md` (mục 1.4, 6, 7), `CLAUDE.md`
+- **Ghi chú:**
+  - Lâm: xác nhận việc nhận phần xử lý dữ liệu trong PR. Pipeline học máy vẫn dùng `preprocessing/text.py`, chưa đổi code.
+  - Khi hợp nhất hai bộ làm sạch: bộ `cleaner` hiện chưa che dữ liệu cá nhân, chưa lọc spam/ngôn ngữ, chưa chuẩn dấu thanh, và từ điển teencode đổi cả `t`, `h`, `r` (dễ đổi nhầm). Đổi bộ làm sạch thì phải tăng `PIPELINE_VERSION` và huấn luyện lại mọi mô hình; báo Nam trước.
+
 ## 2026-11-29 · Nam (cùng Claude) · T-34/T-29/T-16: dữ liệu MXH giả lập, chọn mô hình theo F1 MXH, toàn vẹn artifact; ghép `main`
 - **Sửa gì:**
   - **Dữ liệu MXH giả lập** (`pipeline/simulate.py`, `platform='sim'`) để chạy thử cả chuỗi khi chưa có nhãn thật; huấn luyện thêm dữ liệu MXH (`train --extra social`).
