@@ -25,7 +25,7 @@ from models.sentiment.train import evaluate
 from pipeline import ROOT
 from pipeline.simulate import PLATFORM, SOCIAL_DIR
 from storage.database import SessionLocal
-from storage.models import AnalysisResult, CleanPost, ModelRun, PipelineRun, RawPost, Topic
+from storage.models import AnalysisResult, CleanPost, ModelRun, RawPost, Topic
 
 _PHONE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){8,10}(?!\d)")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -89,10 +89,10 @@ def _prediction(s, gold: pd.DataFrame) -> tuple[list, list, list[str]]:
 
 
 def _trends(s, meta: dict) -> tuple[list, list[str]]:
-    run = s.scalars(select(PipelineRun).where(PipelineRun.step == "trends", PipelineRun.status == "success")
-                    .order_by(PipelineRun.id.desc())).first()
+    from pipeline.steps import latest_trends_run
+    run = latest_trends_run(s, "sim")  # chỉ lượt chạy trên dữ liệu giả lập (xu hướng đã cài sẵn)
     if not run:
-        return [], ["Chưa chạy bước trends."]
+        return [], ["Chưa chạy bước trends trên dữ liệu giả lập."]
     topics = s.scalars(select(Topic).where(Topic.trend_run_id == run.id)).all()
     by_cat: dict[str, list[Topic]] = defaultdict(list)
     for t in topics:

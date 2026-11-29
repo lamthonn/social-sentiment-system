@@ -61,6 +61,9 @@ def social_eval(pred, task: str) -> dict | None:
     if df is None:
         return None
     col = LABEL_COL[task]
+    df = df.dropna(subset=[col]).reset_index(drop=True)  # tập MXH thật: dòng chỉ có nhãn của task kia
+    if df.empty:
+        return None
     y = df[col].tolist()
     labels = sorted(set(y))
     out = pred.predict(df["clean_text"].tolist())

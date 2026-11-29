@@ -305,3 +305,45 @@ export const modelApi = {
   selections: (task?: string) => request<ModelSelectionInfo[]>(`/models/selections?${qs({ task })}`),
   runStep: (body: RunStepBody) => request<{ started: string }>('/pipeline/run', { method: 'POST', body: JSON.stringify(body) }),
 }
+
+// (Nam, T-42) tách dữ liệu giả lập khỏi dữ liệu thật ở Tổng quan / Xu hướng
+export type DataSource = 'real' | 'sim' | 'all'
+export interface DashboardSummary { source: DataSource; sim_posts: number }
+export const dashboardApi = {
+  summary: (days: number, category: string | undefined, source: DataSource) =>
+    request<DashboardSummary>(`/dashboard/summary?${qs({ days, category, source })}`),
+}
+
+// (Nam, T-16) gán nhãn: hàng đợi, gán độc lập, độ đồng thuận, nhập CSV, tập vàng
+export type LabelTask = 'sentiment' | 'emotion'
+export interface LabelNext {
+  item: { id: number; clean_text: string; category: string | null; shared: boolean } | null
+  progress: { done: number; total: number; remaining: number }
+  labels: string[]
+}
+export interface LabelHistoryItem { item_id: number; label: string; clean_text: string; updated_at: string }
+export interface LabelStats {
+  task: LabelTask; items: number; by_mode: Record<string, number>; shared_items: number; gold: number
+  gold_by_label: Record<string, number>; conflicts: number; labels: string[]
+  annotators: { username: string; labeled: number; skipped: number; remaining: number; suspect: number; suspect_ratio: number }[]
+  pairs: { a: string; b: string; n: number; agreement: number; kappa: number | null }[]
+}
+export interface LabelImportReport {
+  rows: number; accepted: number; skipped_blank: number; rejected: Record<string, number>; examples: [number, string][]; errors: string[]
+}
+export interface GoldResult {
+  version: string; warnings: string[]; installed?: { installed_to: string; backup: string | null; next: string }
+  splits: Record<string, { rows: number; labels: Record<string, number>; sentiment_labels: Record<string, number> }>
+}
+export const labelingApi = {
+  next: (task: LabelTask) => request<LabelNext>(`/labeling/next?${qs({ task })}`),
+  submit: (itemId: number, label: string) =>
+    request<{ ok: boolean }>(`/labeling/items/${itemId}/label`, { method: 'POST', body: JSON.stringify({ label }) }),
+  history: (task: LabelTask) => request<LabelHistoryItem[]>(`/labeling/history?${qs({ task })}`),
+  stats: (task: LabelTask) => request<LabelStats>(`/labeling/stats?${qs({ task })}`),
+  createBatch: (body: { task: LabelTask; mode: 'random' | 'active'; n: number; shared: number; annotators: string[] }) =>
+    request<Record<string, unknown>>('/labeling/batches', { method: 'POST', body: JSON.stringify(body) }),
+  importCsv: (body: { task: LabelTask; username: string; csv: string }) =>
+    request<LabelImportReport>('/labeling/import', { method: 'POST', body: JSON.stringify(body) }),
+  gold: (install: boolean) => request<GoldResult>('/labeling/gold', { method: 'POST', body: JSON.stringify({ install }) }),
+}

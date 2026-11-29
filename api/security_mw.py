@@ -32,6 +32,9 @@ RULES: list[tuple[str, re.Pattern, str | None]] = [(m, re.compile(p), r) for m, 
     ("GET|POST|PUT|DELETE", r"^/(users.*|audit.*|models/.+/select)$", "admin"),
     ("GET", r"^/models/selections$", "analyst"),  # (Nam, T-34) lịch sử đổi mô hình
     ("POST", r"^/models/auto$", "admin"),  # (Nam, T-34) bỏ ghim, quay về chọn tự động (QD-12)
+    ("GET", r"^/labeling/(next|history|stats)$", "analyst"),  # (Nam, T-16) gán nhãn
+    ("POST", r"^/labeling/items/\d+/label$", "analyst"),
+    ("POST", r"^/labeling/(batches|import|gold)$", "admin"),
 ]]
 # xem dữ liệu chi tiết cũng được ghi nhật ký (lưu vết truy cập dữ liệu)
 AUDITED_GET = re.compile(r"^/(posts|analysis/posts|audit|users)")

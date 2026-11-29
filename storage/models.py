@@ -278,3 +278,40 @@ class VideoStatSnapshot(Base):
     view_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     like_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     comment_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class LabelItem(Base):
+    """(Nam, T-16) Một bình luận cần người gán nhãn cho một task.
+    mode: "random" (mẫu ngẫu nhiên -> tập test MXH, đánh giá không thiên lệch), "active" (mô hình phân vân nhất -> train),
+    "import" (nhập từ file CSV -> train). assigned_to NULL = phần chung, mọi người cùng gán để đo độ đồng thuận (kappa).
+    model_label/confidence: dự đoán của mô hình lúc tạo đợt - KHÔNG hiển thị cho người gán (tránh bị dẫn dắt),
+    chỉ dùng để gắn cờ nhãn nghi vấn (người và mô hình rất chắc chắn mà khác nhau)."""
+    __tablename__ = "label_items"
+    __table_args__ = (UniqueConstraint("task", "raw_post_id", name="uq_label_items_task_post"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task: Mapped[str] = mapped_column(String(32), index=True)
+    raw_post_id: Mapped[int] = mapped_column(ForeignKey("raw_posts.id"), index=True)
+    batch: Mapped[str] = mapped_column(String(64), index=True)
+    mode: Mapped[str] = mapped_column(String(16))
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    model_label: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Label(Base):
+    """(Nam, T-16) Nhãn một người gán cho một LabelItem. Mỗi người một nhãn cho mỗi mục (gán lại = sửa).
+    label = "Bỏ qua" nghĩa là người gán không chắc - không vào tập vàng, không tính kappa."""
+    __tablename__ = "labels"
+    __table_args__ = (UniqueConstraint("item_id", "user_id", name="uq_labels_item_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("label_items.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    label: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(16), default="web")  # web / import
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
