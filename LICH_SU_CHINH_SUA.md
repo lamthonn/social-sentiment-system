@@ -15,6 +15,12 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-04 · Lâm (cùng Claude) · T-49: thêm nền tảng Threads (khung client, chưa test bằng JSON thật)
+- **Sửa gì:** Thêm `collector/threads_client.py` (`search_posts` theo từ khóa, `iter_replies`, phân trang, thử lại khi bị giới hạn tốc độ) và `_parse_threads_post`, `collect_threads_post`, `discover_and_collect_threads` trong `collector/pipeline.py`. Bài gốc và reply đều lưu vào `raw_posts` với `platform='threads'`; `video_id` là ID bài gốc, reply có `parent_id` trỏ về bài gốc. Tác giả băm như các nền tảng khác; thiếu `username` thì dùng `unknown:<id>`. CLI: `python -m collector search --platform threads --query "giá vàng"` và `run --platform threads --video <id số>`.
+- **Chưa làm:** lập lịch định kỳ và giao diện chọn nền tảng Threads (chờ đối chiếu JSON thật); endpoint và tên field **chưa kiểm chứng**, cần gọi thử bằng token thật rồi đối chiếu `_parse_threads_post`.
+- **File chính:** `collector/threads_client.py`, `collector/pipeline.py`, `collector/__main__.py`, `config/settings.py`, `.env.example`, `tests/test_threads.py`
+- **Ghi chú:** Nam không cần làm gì. Ai muốn chạy Threads thì thêm `THREADS_ACCESS_TOKEN` vào `.env` (cần quyền `threads_basic`, `threads_keyword_search`).
+
 ## 2026-11-29 · Nam (cùng Claude) · Xóa `tools/`, chia lại phạm vi: Nam chỉ giữ mô hình, gán nhãn, dự đoán, bảo mật
 - **Sửa gì:** Xóa thư mục `tools/` (công cụ quản lý đọc `PROJECT.md` đã xóa, không còn chạy được). Chia lại phạm vi trong `TONG_QUAN.md` mục 6 và `CLAUDE.md`: Nam chỉ phụ trách 4 phần mô hình, gán nhãn, dự đoán, bảo mật; **thu thập và xử lý dữ liệu ưu tiên dùng code của Lâm**, Lâm phụ trách cả `preprocessing/text.py`, bước `collect`/`clean` và `pipeline/datasets.py`. Phần che SĐT/email/@tên (`mask_pii`) vẫn là phần bảo mật của Nam.
 - **File chính:** `tools/` (xóa), `TONG_QUAN.md` (mục 1.4, 6, 7), `CLAUDE.md`

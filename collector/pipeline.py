@@ -1,4 +1,4 @@
-"""Pipeline: thu thập comment (YouTube/TikTok) -> ẩn danh tác giả -> ghi bảng raw_posts."""
+"""Pipeline: thu thập comment (YouTube/TikTok/Threads) -> ẩn danh tác giả -> ghi bảng raw_posts."""
 from __future__ import annotations
 
 import json
@@ -58,6 +58,24 @@ def _parse_tiktok_comment(item: dict) -> dict:
         "author_identifier": str(author_identifier),
         "content": item.get("text", ""),
         "posted_at": datetime.fromtimestamp(create_time, tz=timezone.utc) if create_time else None,
+    }
+
+
+def _parse_threads_post(item: dict) -> dict:
+    """Chuẩn hóa 1 bài hoặc reply của Threads. ⚠️ CHƯA đối chiếu với JSON thật (xem collector/threads_client.py).
+
+    Reply được gắn `_root_id` (ID bài gốc) trước khi đưa vào đây; bài gốc thì video_id = chính ID của nó.
+    Không có `username` thì dùng "unknown:<id>" (giống TikTok): khi đó hash không phân biệt được tác giả."""
+    root_id = item.get("_root_id")
+    return {
+        "post_id": str(item["id"]),
+        "author_identifier": item.get("username") or f"unknown:{item['id']}",
+        "content": item.get("text") or "",
+        "posted_at": _parse_dt_iso(item.get("timestamp")),
+        "video_id": root_id or str(item["id"]),
+        "parent_id": root_id,
+        "like_count": item.get("like_count"),
+        "reply_count": item.get("reply_count"),
     }
 
 
@@ -254,9 +272,53 @@ def collect_tiktok_video_comments(
     return inserted
 
 
+def collect_threads_post(
+    video_id: str, max_pages: int | None = None, category: str | None = None, incremental: bool = False,
+) -> int:
+    """Thu thập các reply của 1 bài Threads (`video_id` = ID số của bài gốc). Trả về số bản ghi mới.
+
+    `incremental` chỉ để chung chữ ký với YouTube, Threads luôn duyệt hết các trang."""
+    from collector.threads_client import iter_replies
+
+    replies = [{**r, "_root_id": video_id} for r in iter_replies(video_id, max_pages=max_pages)]
+    inserted = _ingest("threads", replies, _parse_threads_post, category=category, video_id=video_id)
+    logger.info("[threads] Bài %s (category=%s): thu thập %d reply mới", video_id, category, inserted)
+    return inserted
+
+
+def discover_and_collect_threads(
+    query: str,
+    search_type: str = "RECENT",
+    max_pages: int | None = 1,
+    category: str | None = None,
+    with_replies: bool = True,
+) -> dict[str, dict]:
+    """Tìm bài Threads công khai theo từ khóa, lưu cả bài gốc lẫn reply (nếu with_replies).
+
+    Trả về {post_id: {"title": đoạn đầu nội dung, "inserted": số bản ghi mới (bài + reply)}}.
+    category mặc định = từ khóa, giống discover_and_collect_youtube."""
+    from collector.threads_client import search_posts
+
+    category = category if category is not None else query
+    posts = list(search_posts(query, search_type=search_type, max_pages=max_pages))
+    results: dict[str, dict] = {}
+    for post in posts:
+        post_id = str(post["id"])
+        inserted = _ingest("threads", [post], _parse_threads_post, category=category)
+        if with_replies and post.get("reply_count"):
+            try:
+                inserted += collect_threads_post(post_id, category=category)
+            except Exception:
+                logger.exception("[threads] Lỗi khi lấy reply của bài %s", post_id)
+        results[post_id] = {"title": (post.get("text") or "")[:60], "inserted": inserted}
+    logger.info("[threads] Từ khóa '%s': %d bài, %d bản ghi mới", query, len(posts), sum(r["inserted"] for r in results.values()))
+    return results
+
+
 _COLLECTORS: dict[str, Callable[..., int]] = {
     "youtube": collect_youtube_video_comments,
     "tiktok": collect_tiktok_video_comments,
+    "threads": collect_threads_post,
 }
 
 
