@@ -15,6 +15,11 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-04 · Lâm (cùng Claude) · T-50: triển khai bằng Docker lên server home
+- **Sửa gì:** Thêm `Dockerfile` (API, torch CPU), `frontend/Dockerfile` + `frontend/nginx.conf`, `docker-compose.prod.yml` (db + api + web, chỉ web mở cổng, bind IP Tailscale) và `.dockerignore`. API chạy với `--proxy-headers` để nhật ký truy cập ghi đúng IP người dùng thay vì IP nginx. Thêm mục 3.4 trong `TONG_QUAN.md`.
+- **File chính:** `Dockerfile`, `docker-compose.prod.yml`, `.dockerignore`, `frontend/Dockerfile`, `frontend/nginx.conf`, `TONG_QUAN.md`
+- **Ghi chú:** Không đổi code ứng dụng, `docker-compose.yml` dùng khi dev vẫn như cũ. Nam không cần làm gì.
+
 ## 2026-12-04 · Lâm (cùng Claude) · T-49: thêm nền tảng Threads (khung client, chưa test bằng JSON thật)
 - **Sửa gì:** Thêm `collector/threads_client.py` (`search_posts` theo từ khóa, `iter_replies`, phân trang, thử lại khi bị giới hạn tốc độ) và `_parse_threads_post`, `collect_threads_post`, `discover_and_collect_threads` trong `collector/pipeline.py`. Bài gốc và reply đều lưu vào `raw_posts` với `platform='threads'`; `video_id` là ID bài gốc, reply có `parent_id` trỏ về bài gốc. Tác giả băm như các nền tảng khác; thiếu `username` thì dùng `unknown:<id>`. CLI: `python -m collector search --platform threads --query "giá vàng"` và `run --platform threads --video <id số>`.
 - **Chưa làm:** lập lịch định kỳ và giao diện chọn nền tảng Threads (chờ đối chiếu JSON thật); endpoint và tên field **chưa kiểm chứng**, cần gọi thử bằng token thật rồi đối chiếu `_parse_threads_post`.

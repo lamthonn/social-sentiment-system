@@ -1,0 +1,17 @@
+.git
+.vscode
+.venv
+.venv-win
+.env
+**/__pycache__
+frontend/node_modules
+frontend/dist
+data/datasets
+data/models
+data/logs
+data/backups
+data/certs
+data/experiments/cache
+notebooks
+docs
+*.docx

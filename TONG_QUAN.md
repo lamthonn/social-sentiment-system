@@ -353,6 +353,17 @@ Quy trình thường dùng: thêm nguồn thu thập → bật thu thập tự �
 
 Giao diện lưu JWT trong `sessionStorage`; mã 401 phát sự kiện `sss-logout`. Vite chuyển `/api/*` sang `localhost:8000`. Kiểu dữ liệu phản hồi được khai báo tay trong `frontend/src/api.ts`.
 
+### 3.4. Triển khai lên server (Docker)
+
+`docker-compose.prod.yml` chạy 3 container: `db` (Postgres), `api` (FastAPI + scheduler, tự `migrate` khi khởi động) và `web` (nginx phục vụ bản build frontend, chuyển `/api/` sang `api`). Chỉ `web` mở cổng, bind theo `BIND_ADDR` (IP Tailscale để chỉ người trong Tailscale vào được) và `WEB_PORT` (mặc định 8600). API dùng torch bản CPU nên không có GPU thì chỉ chạy được dự đoán, không huấn luyện nhanh; mô hình và dữ liệu nằm trong volume `appdata` (`/app/data`).
+
+```bash
+# trên server, trong thư mục repo, sau khi tạo .env (xem .env.example, thêm BIND_ADDR và WEB_PORT)
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec api python -m security.users add <tên> --role admin --random
+# cập nhật: git pull rồi chạy lại lệnh up -d --build
+```
+
 ---
 
 ## 4. Kết quả thực nghiệm hiện có
