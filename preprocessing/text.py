@@ -9,7 +9,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-PIPELINE_VERSION = "clean-v1"
+PIPELINE_VERSION = "clean-v2"
 
 # ----- CL-08: che thông tin cá nhân trong nội dung -----
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -44,6 +44,11 @@ _WORD_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 # ----- emoji: giữ nguyên cho Transformer; baseline TF-IDF dùng emoji_tags() đổi sang từ -----
 _EMOJI_RE = re.compile(
     "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF⭐❤️‍]+"
+)
+# Gộp emoji lặp theo từng emoji "đơn vị" (ký tự + FE0F + mảnh nối ZWJ như 🙂‍↔️), không theo cả cụm
+_EMOJI_CHAR = "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF⭐❤]"
+_EMOJI_REPEAT_RE = re.compile(
+    "(" + _EMOJI_CHAR + "️?(?:‍[^\\s\\w]️?)*)(?:\\s*\\1)+"
 )
 _EMOJI_GROUPS = {
     "emovui": "😂🤣😆😁😄😀😃😊☺😍🥰😘😻👍👏🎉💯❤♥💕💖💗😎🤩🥳🙌",
@@ -84,7 +89,7 @@ def _fix_tone(text: str) -> str:
 def _collapse_repeats(text: str) -> str:
     # "quáaaa" -> "quáa"? Không: gộp ký tự chữ lặp >= 3 lần về 1 lần ("đẹpppp" -> "đẹp"), emoji lặp về 1
     text = re.sub(r"([^\W\d_])\1{2,}", r"\1", text)
-    text = re.sub(r"(" + _EMOJI_RE.pattern + r")(?:\s*\1)+", r"\1", text)
+    text = _EMOJI_REPEAT_RE.sub(r"\1", text)
     return re.sub(r"[^\W\d_]+", lambda m: _strip_stretched_vowel(m.group(0)), text)
 
 
@@ -105,9 +110,14 @@ def _strip_stretched_vowel(word: str) -> str:
     return word
 
 
+_WORD_ONLY_RE = re.compile(r"\w+", re.UNICODE)
+
+
 def expand_teencode(text: str) -> str:
-    tokens = _WORD_RE.findall(text)
-    return " ".join(TEENCODE.get(tok, tok) for tok in tokens)
+    # Thay từng từ tại chỗ, giữ nguyên mọi ký tự còn lại. clean-v1 tách rồi nối lại mọi token bằng
+    # khoảng trắng nên làm hỏng số/ngày giờ/phần trăm ("75.500.000đ/lượng" -> "75. 500. 000đ / lượng",
+    # "3,5%" -> "3, 5 %") và cắt rời chuỗi emoji ghép (🙂‍↔️).
+    return _WORD_ONLY_RE.sub(lambda m: TEENCODE.get(m.group(0), m.group(0)), text)
 
 
 _VI_SYLLABLE_RE = re.compile(r"^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnprstvx])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$")

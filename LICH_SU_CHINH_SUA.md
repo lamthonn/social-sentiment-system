@@ -15,6 +15,11 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-05 · Lâm (cùng Claude) · T-51: làm sạch `clean-v2` (sửa lỗi số/ngày giờ/emoji), làm lại dữ liệu cũ
+- **Sửa gì:** Đo trên 435 bình luận YouTube thật (6 video thịnh hành VN) thì thấy `clean-v1` làm hỏng văn bản: `expand_teencode` tách rồi nối lại mọi token bằng khoảng trắng nên `75.500.000đ/lượng` thành `75. 500. 000đ / lượng`, `3,5%` thành `3, 5 %`, `10:30` thành `10: 30`, `don't` thành `don ' t`, và cắt rời emoji ghép. 126/435 bình luận (29%) đổi kết quả sau khi sửa. Nay thay từ tại chỗ, giữ nguyên ký tự còn lại; gộp emoji lặp theo từng emoji (`❤❤❤❤` thành `❤`). `PIPELINE_VERSION` = `clean-v2`. `step_clean` xóa các dòng `clean_posts` khác phiên bản rồi làm lại, nên đổi phiên bản là dữ liệu cũ tự được làm lại. Giả thuyết "còn entity/thẻ HTML" là **sai**: client đã gọi `textFormat=plainText`.
+- **File chính:** `preprocessing/text.py`, `preprocessing/test_text.py`, `pipeline/steps.py` (`step_clean`), `tests/test_reclean.py`
+- **Ghi chú:** **Nam phải làm:** chạy lại `python -m pipeline datasets` (bộ UIT làm sạch bằng cùng hàm), huấn luyện lại các mô hình, `python -m pipeline assess --all`, chạy `python -m pipeline clean` rồi `predict` (dự đoán cũ vẫn gắn với văn bản v1). Chưa gộp bộ `cleaner/teencode/tokenizer` cũ (QD-11 còn mở). Chưa xử lý: bình luận chỉ có emoji bị coi là spam và `unk`; dấu thời gian `0:00`; trùng nội dung giữa các tác giả (16/435).
+
 ## 2026-11-29 · Nam (cùng Claude) · Xóa `tools/`, chia lại phạm vi: Nam chỉ giữ mô hình, gán nhãn, dự đoán, bảo mật
 - **Sửa gì:** Xóa thư mục `tools/` (công cụ quản lý đọc `PROJECT.md` đã xóa, không còn chạy được). Chia lại phạm vi trong `TONG_QUAN.md` mục 6 và `CLAUDE.md`: Nam chỉ phụ trách 4 phần mô hình, gán nhãn, dự đoán, bảo mật; **thu thập và xử lý dữ liệu ưu tiên dùng code của Lâm**, Lâm phụ trách cả `preprocessing/text.py`, bước `collect`/`clean` và `pipeline/datasets.py`. Phần che SĐT/email/@tên (`mask_pii`) vẫn là phần bảo mật của Nam.
 - **File chính:** `tools/` (xóa), `TONG_QUAN.md` (mục 1.4, 6, 7), `CLAUDE.md`
