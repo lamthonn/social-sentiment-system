@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Card, Checkbox, InputNumber, Popconfirm, Select, Space, Steps, Table, Tag, Typography, message } from 'antd'
 import { api, modelApi, type PipelineRunInfo, type PipelineRunsResponse, type Role, type RunStepBody } from './api'
+import CleanResultCard from './CleanResultCard'
 import { RUN_STATUS, STEP_LABEL, fmtTime } from './ui'
 
 const { Text, Paragraph } = Typography
@@ -47,6 +48,8 @@ export default function Pipeline({ role }: { role: Role }) {
           Thu thập cần YouTube API key trong <Text code>.env</Text>; nếu chưa có, bước này được ghi là "Bỏ qua". Thu thập tự động định kỳ bật ở mục Thu thập › Cấu hình.
         </Paragraph>
       </Card>
+
+      <CleanResultCard runId={data?.items.find((r) => r.step === 'clean')?.id} />
 
       {role === 'admin' && (
         <Card title="Dữ liệu huấn luyện và mô hình (chỉ quản trị)" size="small">
