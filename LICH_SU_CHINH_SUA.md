@@ -15,6 +15,11 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-06 · Lâm (cùng Claude) · T-52: nút "Làm sạch dữ liệu" ở màn dữ liệu thô
+- **Sửa gì:** Màn Thu thập › Dữ liệu thô có nút "Làm sạch dữ liệu". Bấm vào mở hộp thoại liệt kê số bài đang chờ, 8 bước biến đổi văn bản theo thứ tự (NFC, che PII, bỏ URL, chữ thường, chuẩn dấu thanh, gộp ký tự lặp, teencode, khoảng trắng) và 3 cờ đánh dấu (ngôn ngữ, spam, trùng lặp), kèm nút "Chạy làm sạch" gọi bước `clean` có sẵn. Chạy xong tự tải lại bảng. Chỉ sửa frontend; các bước là chữ cố định, chưa chỉnh được (cần backend nếu muốn bật/tắt từng bước).
+- **File chính:** `frontend/src/CleanDataButton.tsx` (mới), `frontend/src/PostsTable.tsx`
+- **Ghi chú:** Nam không cần làm gì. Nếu đổi `clean_text`, nhớ sửa danh sách bước trong `CleanDataButton.tsx` cho khớp.
+
 ## 2026-12-06 · Lâm (cùng Claude) · T-52: màn dữ liệu thô chỉ hiện bài chưa làm sạch
 - **Sửa gì:** `GET /posts` và `GET /posts/categories` (màn Thu thập › dữ liệu thô, chỉ admin) chỉ trả bài **chưa có** dòng trong `clean_posts`. Bài đã làm sạch (kể cả bị đánh dấu spam, trùng, không phải tiếng Việt) không còn hiện ở đây; xem chúng ở trang Dữ liệu đã phân tích (bật "Hiện cả spam/trùng lặp" để thấy cả bài bị loại). Dữ liệu trong DB không đổi. Thêm dòng giải thích trên màn dữ liệu thô.
 - **File chính:** `api/main.py` (file dùng chung, chỉ sửa `list_posts`, `list_post_categories` và thêm `_not_cleaned`), `frontend/src/PostsTable.tsx`, `tests/test_videos_api.py`
