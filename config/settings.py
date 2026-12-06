@@ -57,3 +57,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# Nam: che khóa bí mật (key=..., token, giá trị trong .env) trong MỌI dòng log - security/logredact.py
+from security.logredact import install as _install_log_redaction  # noqa: E402
+
+_install_log_redaction(settings)

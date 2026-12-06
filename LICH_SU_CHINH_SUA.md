@@ -15,6 +15,18 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-06 · Nam (cùng Claude) · Che API key bị lộ trong log; rà lỗi sau khi chạy trọn pipeline trên dữ liệu thật
+- **Sửa gì:**
+  - **Lỗi bảo mật:** httpx ghi log INFO nguyên URL request, mà YouTube nhận khóa qua `?key=...`, nên `YOUTUBE_API_KEY` hiện ở console của `python -m pipeline`, `python -m collector` và log của API (bộ lập lịch chạy trong API). Đã kiểm tra: `data/logs/` và mọi cột văn bản trong CSDL không chứa khóa.
+  - Thêm `security/logredact.py` (đề xuất). Module vá `logging.Formatter.format` một lần cho cả tiến trình, nên áp cho mọi handler và cả traceback. Nó che `key=`, `access_token=`, `client_secret=`... và giá trị bí mật thật trong `.env`. Module được bật ở cuối `config/settings.py`, nên mọi tiến trình đọc cấu hình đều được che. `pipeline/runlog.py` cũng che lỗi và traceback trước khi lưu vào `pipeline_runs` (hiện trên webapp). Có test `security/test_logredact.py`. Đã thử với request YouTube thật: log hiện `key=***`.
+  - Rà lại sau khi ghép `origin/main` và chạy `python -m pipeline run`: 78 test đạt, frontend build đạt, endpoint webapp trả 200 với dữ liệu thật. Monitor đã tách dữ liệu thật và giả lập, và cảnh báo lệch phân phối nhãn (JS ≈ 0,36).
+- **File chính:** `security/logredact.py`, `security/test_logredact.py`, `config/settings.py` (thêm 3 dòng cuối, file chung), `pipeline/runlog.py`, `TONG_QUAN.md` (bảng 2.5).
+- **Ghi chú cho Lâm:**
+  - **Lỗi mất dữ liệu ở `collector/pipeline.py` (chưa sửa, chờ Lâm).** Session dùng `autoflush=False`. Khi một bình luận có hơn 5 trả lời, lô của một trang chứa cả trả lời kèm sẵn (`replies.comments`) lẫn toàn bộ trả lời lấy lại bằng `iter_replies`, nên cùng `post_id` bị thêm 2 lần. Lỗi `IntegrityError` làm mất cả trang 100 bình luận, lượt nào cũng lặp lại.
+    - Đã xác nhận trên video thật: mỗi trang có 5 `post_id` trùng.
+    - Hiện có 8 video với tổng khoảng 2.700 bình luận nhưng 0 bình luận được lưu.
+    - Cách sửa đề xuất: trong `_ingest`, giữ một `set` các `post_id` đã gặp trong lô và bỏ qua lần thứ hai.
+  - Code thu thập mới nên dùng `logging`, không in khóa ra bằng `print`. Không cần chạy migrate hay thêm biến `.env`.
 ## 2026-11-29 · Nam (cùng Claude) · T-16 gán nhãn độc lập + kappa + tập vàng; kiểm định file nhập; tách dữ liệu giả lập khỏi dữ liệu thật
 - **Sửa gì:**
   - **Trang Gán nhãn** (`frontend/src/Labeling.tsx`, `pipeline/labeling.py`, endpoint `/labeling/*`).
