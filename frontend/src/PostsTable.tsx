@@ -96,6 +96,9 @@ export default function PostsTable() {
 
   return (
     <div>
+      <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+        Chỉ hiện bài chưa làm sạch. Sau khi chạy bước Làm sạch (trang Pipeline), bài chuyển sang trang Dữ liệu đã phân tích.
+      </Text>
       <Space style={{ marginBottom: 16 }}>
         <Text>Lọc nền tảng:</Text>
         <Select

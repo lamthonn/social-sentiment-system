@@ -3,7 +3,7 @@ import json
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from api.schemas import (
@@ -91,6 +91,11 @@ def stats(session: Session = Depends(get_session)) -> StatsResponse:
     return StatsResponse(total_posts=total_posts, analyzed=analyzed)
 
 
+def _not_cleaned():
+    """Điều kiện SQL: bài thô chưa có dòng trong clean_posts."""
+    return ~exists().where(CleanPost.raw_post_id == RawPost.id)
+
+
 @app.get("/posts", response_model=PostListResponse)
 def list_posts(
     page: int = Query(1, ge=1),
@@ -99,9 +104,11 @@ def list_posts(
     category: str | None = None,
     session: Session = Depends(get_session),
 ) -> PostListResponse:
-    """Danh sách bài đăng/comment đã thu thập, mới nhất trước, có phân trang."""
-    query = select(RawPost)
-    count_query = select(func.count()).select_from(RawPost)
+    """Danh sách bài đăng/comment đã thu thập nhưng CHƯA làm sạch, mới nhất trước, có phân trang.
+
+    Bài đã có bản làm sạch (clean_posts) không hiện ở đây nữa, xem chúng ở trang Dữ liệu đã phân tích."""
+    query = select(RawPost).where(_not_cleaned())
+    count_query = select(func.count()).select_from(RawPost).where(_not_cleaned())
     if platform:
         query = query.where(RawPost.platform == platform)
         count_query = count_query.where(RawPost.platform == platform)
@@ -131,7 +138,7 @@ def list_posts(
 def list_post_categories(session: Session = Depends(get_session)) -> list[str]:
     """Danh sách category khác nhau đang có trong raw_posts (để FE làm dropdown lọc)."""
     rows = session.execute(
-        select(RawPost.category).where(RawPost.category.is_not(None)).distinct().order_by(RawPost.category)
+        select(RawPost.category).where(RawPost.category.is_not(None), _not_cleaned()).distinct().order_by(RawPost.category)
     ).scalars().all()
     return list(rows)
 

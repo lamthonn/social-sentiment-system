@@ -15,6 +15,11 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-06 · Lâm (cùng Claude) · T-52: màn dữ liệu thô chỉ hiện bài chưa làm sạch
+- **Sửa gì:** `GET /posts` và `GET /posts/categories` (màn Thu thập › dữ liệu thô, chỉ admin) chỉ trả bài **chưa có** dòng trong `clean_posts`. Bài đã làm sạch (kể cả bị đánh dấu spam, trùng, không phải tiếng Việt) không còn hiện ở đây; xem chúng ở trang Dữ liệu đã phân tích (bật "Hiện cả spam/trùng lặp" để thấy cả bài bị loại). Dữ liệu trong DB không đổi. Thêm dòng giải thích trên màn dữ liệu thô.
+- **File chính:** `api/main.py` (file dùng chung, chỉ sửa `list_posts`, `list_post_categories` và thêm `_not_cleaned`), `frontend/src/PostsTable.tsx`, `tests/test_videos_api.py`
+- **Ghi chú:** Nam không cần làm gì. Sau lần làm sạch lại do đổi phiên bản, các bài đó tạm thời hiện lại ở màn thô cho tới khi chạy xong bước Làm sạch.
+
 ## 2026-12-05 · Lâm (cùng Claude) · T-51: thẻ "Kết quả làm sạch" ở trang Pipeline
 - **Sửa gì:** Thêm thẻ hiện kết quả lượt làm sạch gần nhất ở trang Pipeline: số bài đã làm sạch, còn dùng được, spam, trùng lặp, theo ngôn ngữ, số chỗ che PII, hashtag, số bài làm lại do đổi phiên bản. Chỉ sửa frontend, đọc từ `/pipeline/runs?step=clean` có sẵn, không đổi API hay `api.ts`.
 - **File chính:** `frontend/src/CleanResultCard.tsx` (mới), `frontend/src/Pipeline.tsx` (thêm import và một dòng, file này thuộc phần trang webapp của Nam)
