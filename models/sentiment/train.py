@@ -89,7 +89,9 @@ def load_data(task: str, extra: str | None = None) -> tuple[pd.DataFrame, pd.Dat
         d = DATASETS_DIR / "social"
         if not (d / "train.parquet").exists():
             raise FileNotFoundError(f"Chưa có {d} - chạy trước: python -m pipeline simulate (hoặc nhập nhãn thật T-16)")
-        add = [pd.read_parquet(d / f"{s}.parquet").rename(columns={task: "label"})[["clean_text", "label"]] for s in ("train", "validation")]
+        # tập MXH thật (T-16) có thể chỉ có nhãn của một task ở một số dòng -> bỏ dòng trống nhãn của task này
+        add = [pd.read_parquet(d / f"{s}.parquet").rename(columns={task: "label"})[["clean_text", "label"]].dropna(subset=["label"])
+               for s in ("train", "validation")]
         train = pd.concat([train[["clean_text", "label"]], add[0]], ignore_index=True)
         val = pd.concat([val[["clean_text", "label"]], add[1]], ignore_index=True)
     return train, val, test

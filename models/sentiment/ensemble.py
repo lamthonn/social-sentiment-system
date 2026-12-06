@@ -36,6 +36,7 @@ def _val_sets(task: str) -> list[tuple[str, list[str], list[str]]]:
     out = [("uit", *(lambda d: (d["clean_text"].tolist(), d["label"].tolist()))(load_split(task, "validation")))]
     soc = social_split("validation")
     if soc is not None:
+        soc = soc.dropna(subset=[task])  # tập MXH thật: dòng chỉ có nhãn của task kia
         out.append(("social", soc["clean_text"].tolist(), soc[task].tolist()))
     return out
 

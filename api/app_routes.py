@@ -7,9 +7,10 @@ import subprocess
 import sys
 import threading
 from datetime import datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
@@ -18,6 +19,7 @@ from preprocessing.text import clean_text
 from security.auth import (ROLES, audit, create_token, hash_password, login_blocked, record_login_failure,
                            reset_login_failures, validate_password_strength, verify_password)
 from security.detect import redact_for_role
+from security.import_check import MAX_BYTES
 from storage.database import SessionLocal
 from storage.models import AnalysisResult, AuditLog, CleanPost, ModelRun, ModelSelection, PipelineRun, RawPost, Topic, TopicDaily, User
 
@@ -175,14 +177,22 @@ def _usable(q):
 
 
 @router.get("/dashboard/summary")
-def dashboard(request: Request, days: int = Query(30, ge=1, le=365), category: str | None = None):
+def dashboard(request: Request, days: int = Query(30, ge=1, le=365), category: str | None = None,
+              source: str = Query("real", pattern="^(real|sim|all)$")):
+    # source: real = chỉ dữ liệu thu thập thật (mặc định), sim = chỉ dữ liệu giả lập, all = cả hai
+    from pipeline import SIM_PLATFORM
     with SessionLocal() as s:
         when = func.coalesce(RawPost.posted_at, RawPost.collected_at)
         since = datetime.utcnow() - timedelta(days=days)
         sel = {t: _selected(s, t) for t in ("sentiment", "emotion")}
 
+        def by_source(q):
+            if source == "real":
+                return q.where(RawPost.platform != SIM_PLATFORM)
+            return q.where(RawPost.platform == SIM_PLATFORM) if source == "sim" else q
+
         def scoped(q):
-            q = q.where(when >= since)
+            q = by_source(q.where(when >= since))
             return q.where(RawPost.category == category) if category else q
 
         totals = {
@@ -209,8 +219,10 @@ def dashboard(request: Request, days: int = Query(30, ge=1, le=365), category: s
                            .group_by(RawPost.category, AnalysisResult.sentiment_label)).all()
         monitor = s.scalars(select(PipelineRun).where(PipelineRun.step == "monitor", PipelineRun.status == "success")
                             .order_by(PipelineRun.id.desc())).first()
-        categories = s.scalars(select(RawPost.category).where(RawPost.category.is_not(None)).distinct().order_by(RawPost.category)).all()
+        categories = s.scalars(by_source(select(RawPost.category).where(RawPost.category.is_not(None))).distinct().order_by(RawPost.category)).all()
+        sim_posts = s.scalar(select(func.count()).select_from(RawPost).where(RawPost.platform == SIM_PLATFORM)) or 0
         return {
+            "source": source, "sim_posts": sim_posts,
             "totals": totals, "distribution": dist, "series": series,
             "by_category": [{"category": c or "(không gắn)", "label": lab, "count": n} for c, lab, n in by_cat],
             "models": {t: ({"run_code": r.run_code, "model_name": r.model_name, "f1_macro": r.f1_macro} if r else None) for t, r in sel.items()},
@@ -267,8 +279,9 @@ def analysis_posts(request: Request, page: int = Query(1, ge=1), page_size: int 
 @router.get("/topics/latest")
 def latest_topics(category: str | None = None):
     with SessionLocal() as s:
-        run = s.scalars(select(PipelineRun).where(PipelineRun.step == "trends", PipelineRun.status == "success")
-                        .order_by(PipelineRun.id.desc())).first()
+        # ưu tiên lượt chạy trên dữ liệu thật; message có "source" (real / sim / thiếu = lượt cũ trộn nguồn)
+        from pipeline.steps import latest_trends_run
+        run = latest_trends_run(s, "real")
         if not run:
             return {"run": None, "topics": []}
         q = select(Topic).where(Topic.trend_run_id == run.id)
@@ -279,7 +292,7 @@ def latest_topics(category: str | None = None):
         for d in s.scalars(select(TopicDaily).where(TopicDaily.topic_id.in_([t.id for t in topics])).order_by(TopicDaily.day)):
             daily.setdefault(d.topic_id, []).append({"day": d.day.date().isoformat(), "count": d.count, "positive": d.positive, "negative": d.negative})
         return {
-            "run": {"id": run.id, "finished_at": run.finished_at, **json.loads(run.message or "{}")},
+            "run": {"id": run.id, "finished_at": run.finished_at, "source": "mixed", **json.loads(run.message or "{}")},
             "topics": [{"id": t.id, "category": t.category, "keywords": t.keywords, "size": t.size, "trend_label": t.trend_label,
                         "growth": t.growth, "sentiment_shift": t.sentiment_shift, "positive_share": t.positive_share,
                         "negative_share": t.negative_share, "neutral_share": t.neutral_share, "daily": daily.get(t.id, [])} for t in topics],
@@ -450,3 +463,120 @@ def run_step(body: RunIn, request: Request):
         _procs[key] = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                        env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"})
     return {"started": body.step, "args": args[3:]}
+
+
+# ===================== Gán nhãn (Nam, T-16) =====================
+# Người gán (analyst trở lên) chỉ thấy clean_text đã che PII, không thấy nhãn của mô hình hay của người khác.
+# Tạo đợt, nhập CSV, dựng tập vàng: chỉ quản trị (khai báo ở api/security_mw.py RULES).
+
+Task = Literal["sentiment", "emotion"]
+
+
+def _uid(s, request: Request) -> int:
+    user = s.scalars(select(User).where(User.username == _user(request).get("username"))).first()
+    if user is None:
+        raise HTTPException(401, "Phiên đăng nhập không hợp lệ")
+    return user.id
+
+
+def _labeling_error(e: Exception) -> HTTPException:
+    if isinstance(e, PermissionError):
+        return HTTPException(403, str(e))
+    if isinstance(e, LookupError):
+        return HTTPException(404, str(e))
+    return HTTPException(400, str(e))
+
+
+@router.get("/labeling/next")
+def labeling_next(request: Request, task: Task):
+    from pipeline.labeling import next_item
+    with SessionLocal() as s:
+        return next_item(s, task, _uid(s, request))
+
+
+class LabelIn(BaseModel):
+    label: str = Field(max_length=32)
+
+
+@router.post("/labeling/items/{item_id}/label")
+def labeling_submit(item_id: int, body: LabelIn, request: Request):
+    from pipeline.labeling import submit
+    with SessionLocal() as s:
+        try:
+            submit(s, item_id, _uid(s, request), body.label)
+        except (ValueError, PermissionError, LookupError) as e:
+            raise _labeling_error(e) from e
+    return {"ok": True}
+
+
+@router.get("/labeling/history")
+def labeling_history(request: Request, task: Task, limit: int = Query(20, ge=1, le=100)):
+    from pipeline.labeling import history
+    with SessionLocal() as s:
+        return history(s, task, _uid(s, request), limit)
+
+
+@router.get("/labeling/stats")
+def labeling_stats(task: Task):
+    from pipeline.labeling import stats
+    with SessionLocal() as s:
+        return stats(s, task)
+
+
+class BatchIn(BaseModel):
+    task: Task
+    mode: Literal["random", "active"]
+    n: int = Field(ge=1, le=2000)
+    shared: int = Field(0, ge=0, le=2000)
+    annotators: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.post("/labeling/batches", status_code=201)
+def labeling_batch(body: BatchIn, request: Request):
+    from pipeline.labeling import create_batch
+    with SessionLocal() as s:
+        names = sorted({a.strip().lower() for a in body.annotators if a.strip()})
+        users = s.scalars(select(User).where(User.username.in_(names))).all()
+        bad = sorted(set(names) - {u.username for u in users if u.is_active and u.role in ("analyst", "admin")})
+        if bad:
+            raise HTTPException(400, f"Người gán phải là tài khoản phân tích viên/quản trị đang hoạt động: {', '.join(bad)}")
+        try:
+            return create_batch(s, body.task, body.n, body.mode, min(body.shared, body.n), [u.id for u in users],
+                                by=_user(request)["username"])
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from e
+
+
+class ImportIn(BaseModel):
+    task: Task
+    username: str = Field(max_length=64)
+    csv: str = Field(max_length=MAX_BYTES)
+
+
+@router.post("/labeling/import")
+def labeling_import(body: ImportIn, request: Request):
+    from pipeline.labeling import import_csv
+    with SessionLocal() as s:
+        user = s.scalars(select(User).where(User.username == body.username.strip().lower())).first()
+        if user is None or not user.is_active or user.role not in ("analyst", "admin"):
+            raise HTTPException(400, "Người gán phải là tài khoản phân tích viên/quản trị đang hoạt động")
+        report = import_csv(s, body.task, body.csv, user.id, by=_user(request)["username"])
+    if report["errors"]:
+        raise HTTPException(400, "File không hợp lệ: " + "; ".join(report["errors"]))
+    return report
+
+
+class GoldIn(BaseModel):
+    install: bool = False
+
+
+@router.post("/labeling/gold")
+def labeling_gold(body: GoldIn):
+    from pipeline.labeling import build_gold
+    with SessionLocal() as s:
+        try:
+            meta = build_gold(s, install=body.install)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e)) from e
+    return {k: meta.get(k) for k in ("version", "splits", "agreement", "warnings", "installed")}
+

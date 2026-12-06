@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, func, select
 
 from config.settings import settings
-from pipeline import DATASETS_DIR
+from pipeline import DATASETS_DIR, SIM_PLATFORM
 from pipeline.runlog import pipeline_run
 from preprocessing.text import PIPELINE_VERSION, clean_text, extract_hashtags
 from security.crypto import encryption_enabled
@@ -80,6 +80,33 @@ def _usable(q):
     return q.where(CleanPost.lang == "vi", CleanPost.is_spam.is_(False), CleanPost.is_duplicate.is_(False))
 
 
+# Nguồn dữ liệu: "real" = mọi nền tảng thu thập thật, "sim" = dữ liệu GIẢ LẬP. Xu hướng và giám sát tính riêng từng
+# nguồn: trộn hai nguồn thì cửa sổ thời gian, phân phối nhãn và cảnh báo trôi miền của dữ liệu thật bị che mất.
+SOURCES = {"real": "dữ liệu thu thập thật", "sim": "dữ liệu GIẢ LẬP (pipeline/simulate.py)"}
+
+
+def _only(q, source: str):
+    """Lọc câu truy vấn (đã có RawPost) theo nguồn dữ liệu."""
+    return q.where(RawPost.platform == SIM_PLATFORM) if source == "sim" else q.where(RawPost.platform != SIM_PLATFORM)
+
+
+def _has_source(s, source: str) -> bool:
+    return s.scalar(_only(select(RawPost.id), source).limit(1)) is not None
+
+
+def latest_trends_run(s, prefer: str = "real") -> PipelineRun | None:
+    """Lượt trends thành công mới nhất theo nguồn. prefer="real": dữ liệu thật, không có thì lượt cũ chưa tách nguồn
+    ("mixed"), cuối cùng mới tới dữ liệu giả lập. prefer="sim": chỉ lượt trên dữ liệu giả lập."""
+    runs = s.scalars(select(PipelineRun).where(PipelineRun.step == "trends", PipelineRun.status == "success")
+                     .order_by(PipelineRun.id.desc()).limit(100)).all()
+    source = lambda r: json.loads(r.message or "{}").get("source", "mixed")  # noqa: E731
+    for want in (("real", "mixed", "sim") if prefer == "real" else (prefer,)):
+        for r in runs:
+            if source(r) == want:
+                return r
+    return None
+
+
 def step_predict(by: str = "cli") -> None:
     """PL-07: gán nhãn quan điểm (BT-01) và cảm xúc (BT-03) bằng mô hình đang được chọn."""
     from models.sentiment.predict import load_selected
@@ -115,23 +142,32 @@ def _selected_model_name(s, task: str) -> str | None:
 
 
 def step_trends(by: str = "cli", days: int = 60) -> None:
-    """PL-07: phát hiện chủ đề và phân loại xu hướng trên dữ liệu `days` ngày gần nhất."""
+    """PL-07: phát hiện chủ đề và phân loại xu hướng trên dữ liệu `days` ngày gần nhất.
+    Mỗi nguồn (thật / giả lập) một lượt chạy riêng, ghi `source` trong pipeline_runs.message."""
+    with SessionLocal() as s:
+        sources = [src for src in SOURCES if _has_source(s, src)] or ["real"]
+    for source in sources:
+        _trends_for(by, days, source)
+
+
+def _trends_for(by: str, days: int, source: str) -> None:
     from models.trend.trends import analyze, hashtag_trends
 
     with pipeline_run("trends", by) as run, SessionLocal() as s:
+        run.info["source"], run.info["source_label"] = source, SOURCES[source]
         since = datetime.utcnow() - timedelta(days=days)
         sent_model = _selected_model_name(s, "sentiment")
         when = func.coalesce(RawPost.posted_at, RawPost.collected_at)
-        tag_rows = s.execute(_usable(select(CleanPost.hashtags, when, RawPost.category).join(RawPost, RawPost.id == CleanPost.raw_post_id)
-                                     .where(when >= since, CleanPost.hashtags.is_not(None)))).all()
+        tag_rows = s.execute(_only(_usable(select(CleanPost.hashtags, when, RawPost.category).join(RawPost, RawPost.id == CleanPost.raw_post_id)
+                                           .where(when >= since, CleanPost.hashtags.is_not(None))), source)).all()
         run.info["hashtags"] = hashtag_trends([(h.split(","), d.date(), c) for h, d, c in tag_rows])
-        q = _usable(
+        q = _only(_usable(
             select(CleanPost.clean_text, when, RawPost.category, AnalysisResult.sentiment_label)
             .join(RawPost, RawPost.id == CleanPost.raw_post_id)
             .outerjoin(AnalysisResult, and_(AnalysisResult.raw_post_id == CleanPost.raw_post_id,
                                             AnalysisResult.task == "sentiment", AnalysisResult.model_name == (sent_model or "")))
             .where(when >= since)
-        )
+        ), source)
         posts = [{"text": t, "day": d.date(), "category": c, "sentiment": lab} for t, d, c, lab in s.execute(q)]
         run.records_in = len(posts)
         topics = analyze(posts)
@@ -159,44 +195,58 @@ def _js_distance(p: dict, q: dict) -> float:
     return math.sqrt(max(0.0, (kl(P) + kl(Q)) / 2))
 
 
+def _health(s, source: str, now: datetime) -> tuple[dict, list[str]]:
+    """Sức khỏe dữ liệu + trôi phân phối nhãn của MỘT nguồn (thật / giả lập)."""
+    week = now - timedelta(days=7)
+    info, alerts = {}, []
+    info["posts_24h"] = s.scalar(_only(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= now - timedelta(days=1)), source)) or 0
+    info["posts_7d"] = s.scalar(_only(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= week), source)) or 0
+    cleaned = s.execute(_only(select(CleanPost.lang, CleanPost.is_spam, CleanPost.is_duplicate)
+                              .join(RawPost, RawPost.id == CleanPost.raw_post_id).where(CleanPost.processed_at >= week), source)).all()
+    if cleaned:
+        info["spam_ratio_7d"] = round(sum(c.is_spam for c in cleaned) / len(cleaned), 4)
+        info["non_vi_ratio_7d"] = round(sum(c.lang != "vi" for c in cleaned) / len(cleaned), 4)
+        if info["spam_ratio_7d"] > 0.3:
+            alerts.append(f"Tỉ lệ spam 7 ngày cao: {info['spam_ratio_7d']:.0%}")
+    for task, ds in (("sentiment", "vsfc"), ("emotion", "vsmec")):
+        name = _selected_model_name(s, task)
+        if not name:
+            continue
+        rows = s.execute(_only(select(AnalysisResult.sentiment_label, AnalysisResult.sentiment_score)
+                               .join(RawPost, RawPost.id == AnalysisResult.raw_post_id)
+                               .where(AnalysisResult.task == task, AnalysisResult.model_name == name, AnalysisResult.analyzed_at >= week), source)).all()
+        if not rows:
+            continue
+        pred_dist = Counter(r[0] for r in rows)
+        meta = json.loads((DATASETS_DIR / ds / "meta.json").read_text(encoding="utf-8"))
+        train_dist = Counter(meta["splits"]["train"]["labels"])
+        sel = s.scalars(select(ModelRun).where(ModelRun.task == task, ModelRun.selected.is_(True))).first()
+        social_meta = DATASETS_DIR / "social" / "meta.json"
+        if sel and "+social" in sel.dataset and social_meta.exists():  # mô hình học trên UIT + MXH -> so với phân phối tập ghép
+            sm = json.loads(social_meta.read_text(encoding="utf-8"))["splits"]["train"]
+            train_dist.update(sm.get("sentiment_labels" if task == "sentiment" else "labels") or {})
+        train_dist = dict(train_dist)
+        jsd = round(_js_distance(pred_dist, train_dist), 4)
+        low_conf = round(sum(r[1] < 0.5 for r in rows) / len(rows), 4)
+        info[task] = {"predicted_7d": dict(pred_dist), "train_distribution": train_dist, "js_distance": jsd, "low_confidence_ratio": low_conf}
+        if jsd > 0.3:
+            alerts.append(f"{task}: phân phối nhãn dự đoán lệch xa dữ liệu huấn luyện (JS={jsd}) - có thể trôi miền dữ liệu")
+        if low_conf > 0.4:
+            alerts.append(f"{task}: {low_conf:.0%} dự đoán có độ tin cậy < 0.5")
+    return info, alerts
+
+
 def step_monitor(by: str = "cli") -> None:
-    """PL-08: số liệu sức khỏe dữ liệu + trôi phân phối nhãn so với dữ liệu huấn luyện + lượt chạy lỗi."""
+    """PL-08: số liệu sức khỏe dữ liệu + trôi phân phối nhãn so với dữ liệu huấn luyện + lượt chạy lỗi.
+    Số liệu chính và cảnh báo chỉ tính trên dữ liệu thật; dữ liệu giả lập (nếu có) báo riêng ở info["sim"], không sinh cảnh báo."""
     with pipeline_run("monitor", by) as run, SessionLocal() as s:
         now = datetime.utcnow()
         week = now - timedelta(days=7)
-        info, alerts = {}, []
-        info["posts_24h"] = s.scalar(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= now - timedelta(days=1))) or 0
-        info["posts_7d"] = s.scalar(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= week)) or 0
-        cleaned = s.execute(select(CleanPost.lang, CleanPost.is_spam, CleanPost.is_duplicate).where(CleanPost.processed_at >= week)).all()
-        if cleaned:
-            info["spam_ratio_7d"] = round(sum(c.is_spam for c in cleaned) / len(cleaned), 4)
-            info["non_vi_ratio_7d"] = round(sum(c.lang != "vi" for c in cleaned) / len(cleaned), 4)
-            if info["spam_ratio_7d"] > 0.3:
-                alerts.append(f"Tỉ lệ spam 7 ngày cao: {info['spam_ratio_7d']:.0%}")
-        for task, ds in (("sentiment", "vsfc"), ("emotion", "vsmec")):
-            name = _selected_model_name(s, task)
-            if not name:
-                continue
-            rows = s.execute(select(AnalysisResult.sentiment_label, AnalysisResult.sentiment_score)
-                             .where(AnalysisResult.task == task, AnalysisResult.model_name == name, AnalysisResult.analyzed_at >= week)).all()
-            if not rows:
-                continue
-            pred_dist = Counter(r[0] for r in rows)
-            meta = json.loads((DATASETS_DIR / ds / "meta.json").read_text(encoding="utf-8"))
-            train_dist = Counter(meta["splits"]["train"]["labels"])
-            sel = s.scalars(select(ModelRun).where(ModelRun.task == task, ModelRun.selected.is_(True))).first()
-            social_meta = DATASETS_DIR / "social" / "meta.json"
-            if sel and "+social" in sel.dataset and social_meta.exists():  # mô hình học trên UIT + MXH -> so với phân phối tập ghép
-                sm = json.loads(social_meta.read_text(encoding="utf-8"))["splits"]["train"]
-                train_dist.update(sm["sentiment_labels"] if task == "sentiment" else sm["labels"])
-            train_dist = dict(train_dist)
-            jsd = round(_js_distance(pred_dist, train_dist), 4)
-            low_conf = round(sum(r[1] < 0.5 for r in rows) / len(rows), 4)
-            info[task] = {"predicted_7d": dict(pred_dist), "train_distribution": train_dist, "js_distance": jsd, "low_confidence_ratio": low_conf}
-            if jsd > 0.3:
-                alerts.append(f"{task}: phân phối nhãn dự đoán lệch xa dữ liệu huấn luyện (JS={jsd}) - có thể trôi miền dữ liệu")
-            if low_conf > 0.4:
-                alerts.append(f"{task}: {low_conf:.0%} dự đoán có độ tin cậy < 0.5")
+        info, alerts = _health(s, "real", now)
+        info["source"] = "real"
+        if _has_source(s, "sim"):
+            info["sim"] = _health(s, "sim", now)[0]
+            info["sim"]["note"] = "Dữ liệu GIẢ LẬP (platform='sim'), không tính vào số liệu và cảnh báo ở trên; xóa: python -m pipeline simulate --purge"
         failed = s.scalar(select(func.count()).select_from(PipelineRun).where(PipelineRun.status == "failed", PipelineRun.started_at >= week)) or 0
         info["failed_runs_7d"] = failed
         if failed:

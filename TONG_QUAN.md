@@ -233,7 +233,13 @@ Thay đổi cấu trúc bảng đã có phải thêm câu SQL chạy lại đư�
 - **Phiên bản.** Mã lần chạy = tên thư mục artifact = `<task>-<mô hình>-v<số>-<YYYYMMDD-HHMM>`, số phiên bản đếm riêng theo cặp (task, mô hình). Mọi lần đổi mô hình đang dùng ghi vào bảng `model_selections`; trang Mô hình có nút quay về phiên bản cũ hoặc về chọn tự động.
 - **Kết hợp (ensemble).** `python -m pipeline ensemble` lấy trung bình xác suất của 2-3 họ mô hình, chọn thành viên trên tập validation (không bao giờ trên test). Artifact chỉ là `ensemble.json` (mã các thành viên + trọng số).
 - **Thích nghi miền.** `train ... --extra social` ghép thêm dữ liệu MXH (`data/datasets/social/`) khi huấn luyện.
-- **Gán nhãn chủ động.** `python -m pipeline label-queue` xuất CSV những bình luận mô hình phân vân nhất (biên xác suất nhỏ nhất, tối đa 40% mỗi chủ đề, bỏ câu đã gán), chỉ chứa `clean_text` đã che PII, vào `data/datasets/labeling/` (không commit).
+- **Gán nhãn (T-16).** Trang **Gán nhãn** trên webapp, logic ở `pipeline/labeling.py`, bảng `label_items` và `labels`:
+  1. Quản trị tạo đợt. Kiểu **ngẫu nhiên** dùng làm tập **test** MXH, để đánh giá không thiên lệch. Kiểu **chủ động** chọn câu mô hình phân vân nhất (biên xác suất nhỏ nhất, mỗi chủ đề tối đa 40%) và dùng để **train**. Phần chung (mọi người cùng gán) dùng đo Cohen's kappa; phần còn lại chia đều cho những người được chọn.
+  2. Mỗi người gán **độc lập**: không thấy nhãn của người khác, không thấy nhãn của mô hình. Có phím tắt, nhãn "Bỏ qua", và sửa lại được ở thẻ "Nhãn của tôi".
+  3. Thẻ "Tiến độ & độ đồng thuận" hiện kappa từng cặp (thang Landis–Koch; đề xuất ≥ 0,6 mới dùng để huấn luyện), số mục mâu thuẫn, và **nhãn nghi vấn**: người gán khác hẳn dự đoán mà mô hình chắc ≥ 90%, dấu hiệu gán ẩu hoặc đầu độc dữ liệu.
+  4. Gán ngoài Excel: `label-queue` xuất CSV (chặn ô dạng công thức), rồi nhập lại qua trang Quản lý hoặc `label-import`; file được kiểm định trước khi nhập (mục 2.5). Nhãn nhập luôn vào train.
+  5. `python -m pipeline gold [--install]` (hoặc nút "Dựng tập vàng") lấy các mục có nhãn thống nhất và ghi `data/datasets/social_real/`: mẫu ngẫu nhiên vào test, còn lại vào train, 10% validation. Tùy chọn `--install` thay `data/datasets/social/` (bản cũ chuyển sang `social_backup-<thời điểm>/`); sau đó chạy `assess --all`. Cột `text` = `clean_text`, để không ghi nội dung gốc có PII ra đĩa.
+  - Chỉ lấy bình luận thu thập thật (không lấy `platform='sim'`), tiếng Việt, không spam, không trùng.
 - **Dữ liệu MXH giả lập.** `python -m pipeline simulate` sinh tập có nhãn và luồng 21 ngày (`platform='sim'`) để chạy thử cả chuỗi khi chưa có nhãn thật; `simulate --purge` xóa. Số liệu trên dữ liệu giả lập **không** dùng làm kết quả thật.
 
 Mỗi thư mục mô hình có `pipeline_meta.json` ghi cách đọc đầu vào (`tokenizer`: `spm` hoặc `hf`, `word_segment`, `max_len`):
@@ -252,17 +258,19 @@ Mỗi thư mục mô hình có `pipeline_meta.json` ghi cách đọc đầu vào
 
 Kèm chiều cảm xúc: Tích cực hóa / Tiêu cực hóa / Ổn định. Kết quả ghi vào `topics`, `topic_daily`. Xu hướng chỉ ở mức cộng đồng.
 
+**Tách nguồn dữ liệu.** Bước trends chạy riêng một lượt cho dữ liệu thật và một lượt cho dữ liệu giả lập (`platform='sim'`), ghi `source` trong `pipeline_runs.message`. Màn hình Xu hướng ưu tiên lượt chạy trên dữ liệu thật và báo rõ khi đang hiện dữ liệu giả lập. Bước monitor chỉ tính số liệu và cảnh báo trên dữ liệu thật; dữ liệu giả lập được báo riêng ở `info.sim`. Trang Tổng quan mặc định chỉ hiện dữ liệu thật (`/dashboard/summary?source=real|sim|all`).
+
 Đây là mô tả xu hướng, **chưa phải dự đoán**. Hướng nâng cấp: chuỗi thời gian theo chủ đề (số bình luận, tỉ lệ cảm xúc, tổng like, tốc độ tăng view từ `video_stats_snapshots`), dự đoán nhãn xu hướng ở ngày kế tiếp, đánh giá bằng backtest theo thời gian, và thay NMF bằng BERTopic trên embedding ViSoBERT.
 
 ### 2.5. An ninh an toàn theo lớp
 
 | Lớp | Đã có | Còn thiếu |
 |---|---|---|
-| Dữ liệu | Băm tác giả khi thu thập; che SĐT/email/@tên; `raw_posts.content` mã hóa Fernet (`DATA_ENCRYPTION_KEY`); sao lưu có mã hóa `python -m storage.backup`; bí mật trong `.env`; CSDL chỉ nghe 127.0.0.1 | Xoay vòng khóa; mã hóa toàn ổ đĩa ở máy chủ |
+| Dữ liệu | Băm tác giả khi thu thập; che SĐT/email/@tên; `raw_posts.content` mã hóa Fernet (`DATA_ENCRYPTION_KEY`); sao lưu có mã hóa `python -m storage.backup`; bí mật trong `.env`; CSDL chỉ nghe 127.0.0.1. **Kiểm định file nhập** (`security/import_check.py`): chỉ nhận CSV văn bản (không bao giờ nhận pickle/joblib/parquet từ ngoài), tối đa 5 MB / 20.000 dòng, chặn file nhị phân, kiểm tra cột bắt buộc, giá trị trong danh sách, chặn ô dạng công thức Excel (CSV injection); file nhãn còn phải khớp CSDL (bình luận có thật, `clean_text` không bị sửa, không lặp, không ghi đè phần của người khác); CSV xuất ra được vô hiệu hóa công thức | Xoay vòng khóa; mã hóa toàn ổ đĩa ở máy chủ; quét mã độc cho file không phải CSV |
 | Ứng dụng | Đăng nhập JWT, 3 vai trò, mật khẩu PBKDF2-SHA256, chặn dò mật khẩu (5 lần/10 phút), header bảo mật | Làm mới token, xác thực 2 lớp |
 | API | HTTPS (TLS 1.3, chứng chỉ tự ký `security/tls.py`, HSTS); API chỉ nghe 127.0.0.1 sau Vite; mọi route cần quyền; giới hạn tần suất theo IP; kiểm tra đầu vào (Pydantic); chỉ chạy lệnh pipeline cố định | Chứng chỉ do CA cấp + reverse proxy khi triển khai thật |
 | Mô hình | Toàn vẹn artifact: manifest SHA-256 khi huấn luyện, mã băm lưu ở `model_runs.artifact_digest`, kiểm tra trước mỗi lần nạp (joblib/pickle chạy mã khi nạp; `python -m security.integrity seal|verify`); cổng kiểm định trước khi chọn mô hình; giới hạn đầu vào dự đoán 2.000 ký tự; giám sát trôi phân phối nhãn và độ tin cậy; kiểm tra rò rỉ dataset; thực nghiệm đầu độc dữ liệu và phòng vệ; DP-SGD; mô phỏng học liên kết (FedAvg); kiểm thử độ bền | DP cho toàn bộ Transformer; học liên kết thật nhiều máy; chống trích xuất mô hình |
-| Lưu vết | `audit_logs`: đăng nhập, thao tác ghi, xem dữ liệu chi tiết, bị từ chối, vượt giới hạn, token giả/hết hạn | Chính sách thời gian lưu nhật ký |
+| Lưu vết | `audit_logs`: đăng nhập, thao tác ghi, xem dữ liệu chi tiết, bị từ chối, vượt giới hạn, token giả/hết hạn. **Che khóa bí mật trong log** (`security/logredact.py`, đề xuất): mọi dòng log và lỗi lưu ở `pipeline_runs` được che `key=...`, `access_token=...` và giá trị bí mật trong `.env` (trước đây httpx ghi nguyên API key YouTube trong URL) | Chính sách thời gian lưu nhật ký |
 | Phát hiện, cảnh báo | `security/detect.py`: luật cửa sổ 10 phút và 24 giờ trên `audit_logs` (dò mật khẩu, dò quyền, token giả, truy xuất hàng loạt, vượt tần suất). Chạy trong bước monitor, hiện ở Tổng quan; chi tiết chỉ quản trị thấy | Phát hiện bất thường theo hồ sơ người dùng; gửi cảnh báo qua email/chat |
 
 Quy tắc bắt buộc:
@@ -276,7 +284,7 @@ Quy tắc bắt buộc:
 | Vai trò | Được làm |
 |---|---|
 | Người xem (viewer) | Tổng quan, Xu hướng, Mô hình (chỉ số liệu tổng hợp) |
-| Phân tích viên (analyst) | Thêm: dữ liệu chi tiết (đã che PII), cấu hình thu thập, chạy các bước pipeline (trừ huấn luyện) |
+| Phân tích viên (analyst) | Thêm: dữ liệu chi tiết (đã che PII), cấu hình thu thập, chạy các bước pipeline (trừ huấn luyện), gán nhãn |
 | Quản trị (admin) | Thêm: nội dung gốc, huấn luyện và chọn mô hình, quản lý tài khoản, xem nhật ký truy cập |
 
 `api/security_mw.py` (`RULES`) gán quyền tối thiểu cho từng route theo phương thức và đường dẫn. **Route chưa khai báo mặc định chỉ quản trị**, nên mỗi endpoint mới phải thêm một dòng vào `RULES`.
@@ -327,6 +335,8 @@ python -m pipeline train ... --extra social                 # huấn luyện UIT
 python -m pipeline assess [--all]                           # chấm f1_social + cổng kiểm định, rồi chọn lại
 python -m pipeline ensemble --task sentiment|emotion        # kết hợp 2-3 họ mô hình
 python -m pipeline label-queue --task sentiment --n 200     # hàng đợi gán nhãn chủ động -> data/datasets/labeling/*.csv
+python -m pipeline label-import --task sentiment --file <x.csv> --user <tên>   # nhập nhãn gán ngoài (có kiểm định)
+python -m pipeline gold [--install]                         # dựng tập MXH thật từ nhãn thống nhất (--install: thay tập giả lập)
 python -m pipeline simulate [--seed 42] | simulate --purge  # dữ liệu MXH GIẢ LẬP (platform='sim')
 python -m security.integrity seal|verify                    # niêm phong / kiểm tra mã băm artifact mô hình
 python -m models.sentiment.rename_runs [--dry-run]          # một lần: đổi tên thư mục mô hình cũ sang mã mới
@@ -349,6 +359,7 @@ Quy trình thường dùng: thêm nguồn thu thập → bật thu thập tự �
 | Thu thập | Nút bật/tắt thu thập tự động; từ khóa, kênh, video theo dõi; tab Video (thông tin video, lượt xem, like theo thời gian, bình luận nhiều like); dữ liệu thô (chỉ quản trị) | Phân tích viên trở lên |
 | Mô hình | Kết quả các lần huấn luyện, chọn mô hình, các thực nghiệm bổ sung | Xem: mọi vai trò; chọn và huấn luyện: quản trị |
 | Pipeline | Chạy từng bước, lịch sử các lượt chạy | Phân tích viên trở lên |
+| Gán nhãn | Gán độc lập, sửa nhãn của mình, tiến độ và kappa; quản trị: tạo đợt, nhập CSV, dựng tập vàng | Phân tích viên trở lên (quản lý: quản trị) |
 | Người dùng và nhật ký | Tài khoản, nhật ký truy cập | Quản trị |
 
 Giao diện lưu JWT trong `sessionStorage`; mã 401 phát sự kiện `sss-logout`. Vite chuyển `/api/*` sang `localhost:8000`. Kiểu dữ liệu phản hồi được khai báo tay trong `frontend/src/api.ts`.
@@ -420,8 +431,7 @@ Giới hạn: DP-SGD và học liên kết toàn bộ Transformer chưa làm đ�
 **Chưa có:**
 
 - **Dữ liệu thật.** Chưa có dữ liệu YouTube thu thập đủ lâu. TikTok chờ key.
-- **Dữ liệu gán nhãn từ bình luận thật.** Mô hình đang học trên phản hồi sinh viên (UIT-VSFC) nên lệch miền khi gặp bình luận mạng xã hội; giám sát đã đo JS = 0.32. Cần gán nhãn khoảng 1.000–2.000 bình luận YouTube (cả Nam và Lâm cùng gán một phần chung để đo độ đồng thuận), rồi huấn luyện lại và đánh giá trên tập test YouTube riêng. Đã có hàng đợi gán nhãn chủ động (`label-queue`, đã xuất 2 × 200 câu); còn thiếu trang "Gán nhãn" trong webapp (hai người gán độc lập, tính Cohen's kappa) và hướng dẫn gán nhãn có ví dụ. Có nhãn thật thì ghi đè `data/datasets/social/{train,validation,test}.parquet`, chạy `python -m pipeline assess --all` và `python -m pipeline simulate --purge`.
-- **Tách dữ liệu giả lập khỏi dữ liệu thật** ở bước monitor và trends: hiện hai bước này trộn `platform='sim'` với `youtube` nên che mất độ lệch.
+- **Dữ liệu gán nhãn từ bình luận thật.** Mô hình đang học trên phản hồi sinh viên (UIT-VSFC) nên lệch miền khi gặp bình luận mạng xã hội; giám sát đã đo JS = 0.32. Cần gán nhãn khoảng 1.000–2.000 bình luận YouTube (cả Nam và Lâm cùng gán một phần chung để đo độ đồng thuận), rồi huấn luyện lại và đánh giá trên tập test YouTube riêng. Đã có công cụ gán nhãn (mục 2.4): trang Gán nhãn, kappa, nhập CSV có kiểm định, dựng tập vàng. Còn thiếu hướng dẫn gán nhãn có ví dụ cho 3 lớp và 7 nhãn, và **người gán**. Đề xuất vòng đầu: một đợt ngẫu nhiên 300 câu (làm test, 200 câu chung để đo kappa), một đợt chủ động 200–400 câu (làm train); sau đó `gold --install`, `assess --all`, `simulate --purge`.
 - **Duyệt tiêu chí chọn mô hình** theo F1 MXH (mục 1.4).
 - **Dự đoán xu hướng thật** (mục 2.4) và BERTopic.
 - **Chốt các vấn đề mở:** nền tảng và lĩnh vực áp dụng (ví dụ giá điện, giá vàng, thương hiệu), cách gán nhãn (ai, bao nhiêu mẫu), tiêu chí định lượng thế nào là một xu hướng, cơ sở pháp lý và thời gian lưu dữ liệu (rà soát tuân thủ Luật 91/2025/QH15), phân công lại phần việc thuyết minh giao cho Nguyễn Viết Doanh, và cập nhật thuyết minh theo các quyết định ở mục 1.4.

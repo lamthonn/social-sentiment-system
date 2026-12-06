@@ -7,6 +7,7 @@ import traceback
 from contextlib import contextmanager
 from datetime import datetime
 
+from security.logredact import redact
 from storage.database import SessionLocal
 from storage.models import PipelineRun
 
@@ -37,8 +38,9 @@ def pipeline_run(step: str, triggered_by: str = "cli"):
         yield run
     except Exception as exc:  # noqa: BLE001 - ghi lại rồi ném tiếp
         run.status = "failed"
-        run.info["error"] = f"{type(exc).__name__}: {exc}"
-        run.info["traceback"] = traceback.format_exc()[-4000:]
+        # che khóa bí mật trước khi lưu: pipeline_runs hiện trên webapp (security/logredact.py)
+        run.info["error"] = redact(f"{type(exc).__name__}: {exc}")
+        run.info["traceback"] = redact(traceback.format_exc())[-4000:]
         error = exc
     finally:
         with SessionLocal() as s:

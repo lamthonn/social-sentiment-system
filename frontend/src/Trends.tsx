@@ -29,6 +29,10 @@ export default function Trends() {
           options={(category ? [category] : categories).map((c) => ({ value: c, label: c }))} />
         {data.run && <Text type="secondary">Phân tích lúc {fmtTime(data.run.finished_at)}</Text>}
       </Space>
+      {data.run?.source === 'sim' && <Alert style={{ marginBottom: 16 }} type="warning" showIcon
+        message="Đang hiển thị xu hướng trên dữ liệu GIẢ LẬP" description="Chưa có lượt phân tích xu hướng trên dữ liệu thu thập thật. Kết quả dưới đây chỉ để kiểm chứng cơ chế, không phải xu hướng thật." />}
+      {data.run?.source === 'mixed' && <Alert style={{ marginBottom: 16 }} type="info" showIcon
+        message="Lượt phân tích cũ, có thể trộn dữ liệu giả lập với dữ liệu thật" description="Chạy lại bước Xu hướng ở mục Pipeline để tách riêng hai nguồn." />}
       {Array.isArray(data.run?.hashtags) && (data.run!.hashtags as unknown[]).length > 0 && (
         <Table size="small" style={{ marginBottom: 16 }} pagination={false} rowKey="hashtag" title={() => 'Hashtag nổi bật (theo số bài 3 ngày gần nhất)'}
           dataSource={data.run!.hashtags as { hashtag: string; total: number; recent: number; trend_label: string; growth: number; category: string }[]}

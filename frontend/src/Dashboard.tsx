@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Card, Col, Row, Segmented, Select, Space, Spin, Statistic, Typography } from 'antd'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { api, type DashboardSummary } from './api'
+import { dashboardApi, type DashboardSummary, type DataSource } from './api'
 import { EMOTION_COLOR, EMOTION_ORDER, EmptyHint, SENTIMENT_COLOR, SENTIMENT_ORDER, fmtTime, pct } from './ui'
 
 const { Text } = Typography
@@ -9,13 +9,14 @@ const { Text } = Typography
 export default function Dashboard() {
   const [days, setDays] = useState(30)
   const [category, setCategory] = useState<string | undefined>()
+  const [source, setSource] = useState<DataSource>('real')
   const [data, setData] = useState<DashboardSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setError(null)
-    api.dashboard(days, category).then(setData).catch((e) => setError(e.message))
-  }, [days, category])
+    dashboardApi.summary(days, category, source).then(setData).catch((e) => setError(e.message))
+  }, [days, category, source])
 
   const daily = useMemo(() => pivot(data?.series.sentiment ?? []), [data])
   const byCategory = useMemo(() => {
@@ -36,7 +37,13 @@ export default function Dashboard() {
         <Segmented value={days} onChange={(v) => setDays(v as number)} options={[{ label: '7 ngày', value: 7 }, { label: '30 ngày', value: 30 }, { label: '90 ngày', value: 90 }, { label: '1 năm', value: 365 }]} />
         <Select allowClear placeholder="Mọi chủ đề thu thập" style={{ width: 240 }} value={category} onChange={setCategory}
           options={data.categories.map((c) => ({ value: c, label: c }))} />
+        {(data.sim_posts > 0 || source !== 'real') && (
+          <Segmented value={source} onChange={(v) => { setSource(v as DataSource); setCategory(undefined) }}
+            options={[{ label: 'Dữ liệu thật', value: 'real' }, { label: 'Giả lập', value: 'sim' }, { label: 'Cả hai', value: 'all' }]} />
+        )}
       </Space>
+      {source !== 'real' && <Alert type="warning" showIcon message="Đang xem cả dữ liệu GIẢ LẬP"
+        description="Số liệu giả lập (pipeline/simulate.py) chỉ để kiểm chứng cơ chế, không phải kết quả thật. Cảnh báo giám sát luôn chỉ tính trên dữ liệu thật." />}
 
       {alerts.length > 0 && <Alert type="warning" showIcon message="Cảnh báo giám sát" description={<ul style={{ margin: 0, paddingLeft: 18 }}>{alerts.map((a) => <li key={a}>{a}</li>)}</ul>} />}
 

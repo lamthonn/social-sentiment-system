@@ -3,6 +3,7 @@ import { Button, ConfigProvider, Dropdown, Form, Input, Layout, Menu, Modal, Spi
 import {
   ApiOutlined, AuditOutlined, BarChartOutlined, DatabaseOutlined, ExperimentOutlined, LineChartOutlined,
   LogoutOutlined, RiseOutlined, UserOutlined,
+  TagsOutlined,
 } from '@ant-design/icons'
 import viVN from 'antd/locale/vi_VN'
 import { api, auth, ROLE_LABEL, type CurrentUser, type Role } from './api'
@@ -16,6 +17,7 @@ import Admin from './Admin'
 import PostsTable from './PostsTable'
 import CollectorConfig from './CollectorConfig'
 import VideosTab from './VideosTab'
+import Labeling from './Labeling'
 
 const { Header, Sider, Content } = Layout
 const RANK: Record<Role, number> = { viewer: 0, analyst: 1, admin: 2 }
@@ -29,6 +31,7 @@ const PAGES: { key: string; label: string; icon: React.ReactNode; role: Role }[]
   { key: 'models', label: 'Mô hình', icon: <ExperimentOutlined />, role: 'viewer' },
   { key: 'pipeline', label: 'Pipeline', icon: <ApiOutlined />, role: 'analyst' },
   { key: 'admin', label: 'Người dùng & nhật ký', icon: <AuditOutlined />, role: 'admin' },
+  { key: 'labeling', label: 'Gán nhãn', icon: <TagsOutlined />, role: 'analyst' }, // (Nam, T-16)
 ]
 
 export default function App() {
@@ -70,6 +73,7 @@ export default function App() {
     models: <Models isAdmin={user.role === 'admin'} />,
     pipeline: <Pipeline role={user.role} />,
     admin: <Admin me={user.username} />,
+    labeling: <Labeling isAdmin={user.role === 'admin'} />,
   }
 
   return (

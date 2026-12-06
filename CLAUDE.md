@@ -57,6 +57,8 @@ python -m pipeline train ... --extra social                   # train on UIT + d
 python -m pipeline assess [--all]                             # f1_social + validation gate for runs, then re-select
 python -m pipeline ensemble --task sentiment|emotion          # M-22: average probabilities of 2-3 model families
 python -m pipeline label-queue --task sentiment --n 200       # T-16 active learning: most uncertain posts -> data/datasets/labeling/*.csv
+python -m pipeline label-import --task sentiment --file <x.csv> --user <name>   # T-16: import labels (validated by security/import_check.py)
+python -m pipeline gold [--install]                           # T-16: agreed labels -> data/datasets/social_real/ (--install replaces social/, with backup)
 python -m security.integrity seal|verify                      # model artifact SHA-256 manifests
 python -m models.sentiment.rename_runs [--dry-run]            # one-off: rename old-style run folders to <task>-<model>-v<N>-<YYYYMMDD-HHMM>
 python -m pytest -q                                           # all tests (preprocessing/, tests/, security/, pipeline/); `make test` only runs tests/ + preprocessing/
@@ -107,6 +109,12 @@ All components share one PostgreSQL database:
 - **ViSoBERT tokenizer gotcha.** `uitnlp/visobert` has no tokenizer config, and transformers 5.x builds an all-`<unk>` XLMRobertaTokenizer from it. Use `models/sentiment/spm_tokenizer.SpmXlmrTokenizer` (sentencepiece id + 1, `<s>`=0, `<pad>`=1, `</s>`=2, `<unk>`=3). Training aborts if the `<unk>` ratio exceeds 20%.
 - **Prediction.** `analysis_results` holds one row per (post, task, model_name). `task` is `sentiment` or `emotion`, and `sentiment_label`/`sentiment_score` hold the label of either task.
 - **Trends.** `models/trend/trends.py` uses TF-IDF + NMF per category, plus a rule-based trend label (last 3 days vs. the previous ≤7). Results go to `topics` / `topic_daily`. Trends are community-level only (QD-05): never aggregate by `author_hash`.
+- **Synthetic vs. real data.** `platform='sim'` (`pipeline.SIM_PLATFORM`) is synthetic and must never mix with real data. `step_trends` runs once per source and records `source` in `pipeline_runs.message`; use `pipeline.steps.latest_trends_run(s, "real"|"sim")`, not "latest trends run". `step_monitor` computes metrics and alerts on real data only (sim goes in `info.sim`). `/dashboard/summary` takes `source=real|sim|all`, defaulting to real. Labeling never picks sim posts.
+- **Labeling (T-16).** `pipeline/labeling.py` plus tables `label_items` and `labels`, page `Labeling.tsx`, routes `/labeling/*`.
+  - `random` batches feed the social **test** split; `active` and `import` batches feed train. Never put active-learning picks in test.
+  - Annotators never see model labels or other people's labels.
+  - Gold data = items whose non-skip labels agree. `build_gold` writes `text = clean_text`, so raw content with PII never reaches disk, and leaves the other task's column empty. Code reading `data/datasets/social/` must `dropna` on the task column.
+  - Uploaded files go through `security/import_check.check_csv` (CSV text only, never pickle). CSV exports go through `neutralize`.
 
 ### Collection pipeline (`collector/pipeline.py`)
 

@@ -29,11 +29,11 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
-from pipeline import DATASETS_DIR
+from pipeline import DATASETS_DIR, SIM_PLATFORM
 from preprocessing.text import PIPELINE_VERSION, clean_text
 
 SOCIAL_DIR = DATASETS_DIR / "social"
-PLATFORM = "sim"
+PLATFORM = SIM_PLATFORM
 EMOTIONS = ["Vui vẻ", "Buồn bã", "Tức giận", "Ghê tởm", "Sợ hãi", "Ngạc nhiên", "Khác"]
 EMO_TO_SENT = {"Vui vẻ": "Tích cực", "Buồn bã": "Tiêu cực", "Tức giận": "Tiêu cực", "Ghê tởm": "Tiêu cực",
                "Sợ hãi": "Tiêu cực", "Khác": "Trung tính"}  # Ngạc nhiên: theo từng câu (P/N)

@@ -9,6 +9,8 @@
   python -m pipeline simulate [--seed 42] [--days 21] | simulate --purge    # dữ liệu MXH GIẢ LẬP (khi chưa có dữ liệu thật)
   python -m pipeline ensemble --task sentiment      # mô hình kết hợp 2-3 họ (models/sentiment/ensemble.py)
   python -m pipeline label-queue --task sentiment --n 200   # T-16: xuất bình luận mô hình phân vân nhất để người gán trước
+  python -m pipeline label-import --task sentiment --file data/datasets/labeling/x.csv --user nam   # T-16: nhập nhãn gán ngoài
+  python -m pipeline gold [--install]                   # T-16: dựng tập MXH thật từ nhãn thống nhất (--install: thay tập giả lập)
   python -m pipeline assess [--all]                 # chấm f1_social + cổng kiểm định cho các lần huấn luyện, rồi chọn lại
 """
 from __future__ import annotations
@@ -56,6 +58,14 @@ def main() -> None:
     p = sub.add_parser("label-queue")
     p.add_argument("--task", choices=["sentiment", "emotion"], required=True)
     p.add_argument("--n", type=int, default=200)
+    p.add_argument("--by", default="cli")
+    p = sub.add_parser("label-import")
+    p.add_argument("--task", choices=["sentiment", "emotion"], required=True)
+    p.add_argument("--file", required=True, help="CSV có cột raw_post_id, label (thêm clean_text thì được đối chiếu với CSDL)")
+    p.add_argument("--user", required=True, help="tên đăng nhập của người đã gán nhãn trong file")
+    p.add_argument("--by", default="cli")
+    p = sub.add_parser("gold")
+    p.add_argument("--install", action="store_true", help="thay data/datasets/social/ (tập chấm và chọn mô hình) bằng tập vàng, có sao lưu")
     p.add_argument("--by", default="cli")
     p = sub.add_parser("assess")
     p.add_argument("--all", action="store_true", help="chấm lại cả lần đã chấm (VD sau khi thay tập MXH)")
@@ -128,6 +138,31 @@ def main() -> None:
             run.records_out = info["exported"]
             run.info = info
             print(f"Đã ghi {path}: {json.dumps(info, ensure_ascii=False)}")
+    elif args.cmd == "label-import":
+        from pathlib import Path
+
+        from sqlalchemy import select as sql_select
+
+        from pipeline.labeling import import_csv
+        from storage.database import SessionLocal
+        from storage.models import User
+        with pipeline_run("label-import", args.by) as run, SessionLocal() as s:
+            user = s.scalars(sql_select(User).where(User.username == args.user.strip().lower())).first()
+            if user is None:
+                raise SystemExit(f"Không có tài khoản {args.user}")
+            report = import_csv(s, args.task, Path(args.file).read_text(encoding="utf-8-sig"), user.id, by=args.by)
+            run.records_in, run.records_out, run.info = report["rows"], report["accepted"], report
+            print(json.dumps(report, ensure_ascii=False, indent=1))
+            if report["errors"]:
+                raise SystemExit("File không hợp lệ, không nhập dòng nào")
+    elif args.cmd == "gold":
+        from pipeline.labeling import build_gold
+        from storage.database import SessionLocal
+        with pipeline_run("gold", args.by) as run, SessionLocal() as s:
+            meta = build_gold(s, install=args.install)
+            run.records_out = sum(v["rows"] for v in meta["splits"].values())
+            run.info = {k: meta.get(k) for k in ("version", "splits", "warnings", "installed")}
+            print(json.dumps({k: meta.get(k) for k in ("version", "splits", "agreement", "warnings", "installed")}, ensure_ascii=False, indent=1))
     elif args.cmd == "assess":
         from sqlalchemy import select as sql_select
 
