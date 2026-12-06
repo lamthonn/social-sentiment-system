@@ -15,6 +15,16 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-05 · Lâm (cùng Claude) · T-51: thẻ "Kết quả làm sạch" ở trang Pipeline
+- **Sửa gì:** Thêm thẻ hiện kết quả lượt làm sạch gần nhất ở trang Pipeline: số bài đã làm sạch, còn dùng được, spam, trùng lặp, theo ngôn ngữ, số chỗ che PII, hashtag, số bài làm lại do đổi phiên bản. Chỉ sửa frontend, đọc từ `/pipeline/runs?step=clean` có sẵn, không đổi API hay `api.ts`.
+- **File chính:** `frontend/src/CleanResultCard.tsx` (mới), `frontend/src/Pipeline.tsx` (thêm import và một dòng, file này thuộc phần trang webapp của Nam)
+- **Ghi chú:** Nam không cần làm gì. Thẻ chưa hiện phiên bản làm sạch (`clean-v2`) vì lượt chạy không ghi phiên bản; muốn hiện cần sửa backend.
+
+## 2026-12-05 · Lâm (cùng Claude) · T-51: làm sạch `clean-v2` (sửa lỗi số/ngày giờ/emoji), làm lại dữ liệu cũ
+- **Sửa gì:** Đo trên 435 bình luận YouTube thật (6 video thịnh hành VN) thì thấy `clean-v1` làm hỏng văn bản: `expand_teencode` tách rồi nối lại mọi token bằng khoảng trắng nên `75.500.000đ/lượng` thành `75. 500. 000đ / lượng`, `3,5%` thành `3, 5 %`, `10:30` thành `10: 30`, `don't` thành `don ' t`, và cắt rời emoji ghép. 126/435 bình luận (29%) đổi kết quả sau khi sửa. Nay thay từ tại chỗ, giữ nguyên ký tự còn lại; gộp emoji lặp theo từng emoji (`❤❤❤❤` thành `❤`). `PIPELINE_VERSION` = `clean-v2`. `step_clean` xóa các dòng `clean_posts` khác phiên bản rồi làm lại, nên đổi phiên bản là dữ liệu cũ tự được làm lại. Giả thuyết "còn entity/thẻ HTML" là **sai**: client đã gọi `textFormat=plainText`.
+- **File chính:** `preprocessing/text.py`, `preprocessing/test_text.py`, `pipeline/steps.py` (`step_clean`), `tests/test_reclean.py`
+- **Ghi chú:** **Nam phải làm:** chạy lại `python -m pipeline datasets` (bộ UIT làm sạch bằng cùng hàm), huấn luyện lại các mô hình, `python -m pipeline assess --all`, chạy `python -m pipeline clean` rồi `predict` (dự đoán cũ vẫn gắn với văn bản v1). Chưa gộp bộ `cleaner/teencode/tokenizer` cũ (QD-11 còn mở). Chưa xử lý: bình luận chỉ có emoji bị coi là spam và `unk`; dấu thời gian `0:00`; trùng nội dung giữa các tác giả (16/435).
+
 ## 2026-12-04 · Lâm (cùng Claude) · T-50: triển khai bằng Docker lên server home
 - **Sửa gì:** Thêm `Dockerfile` (API, torch CPU), `frontend/Dockerfile` + `frontend/nginx.conf`, `docker-compose.prod.yml` (db + api + web, chỉ web mở cổng, bind IP Tailscale) và `.dockerignore`. API chạy với `--proxy-headers` để nhật ký truy cập ghi đúng IP người dùng thay vì IP nginx. Thêm mục 3.4 trong `TONG_QUAN.md`.
 - **File chính:** `Dockerfile`, `docker-compose.prod.yml`, `.dockerignore`, `frontend/Dockerfile`, `frontend/nginx.conf`, `TONG_QUAN.md`

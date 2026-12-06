@@ -104,7 +104,7 @@ flowchart LR
 | Thành phần | Mã nguồn | Ghi chú |
 |---|---|---|
 | Thu thập | `collector/` | API chính thức; băm tác giả trước khi ghi DB. Chi tiết ở mục 2.2 |
-| Làm sạch | `preprocessing/text.py` | Unicode NFC, dấu thanh, teencode, emoji, che SĐT/email/@tên, spam, ngôn ngữ, hashtag. Đổi bộ này phải tăng `PIPELINE_VERSION` |
+| Làm sạch | `preprocessing/text.py` | Unicode NFC, dấu thanh, teencode, emoji, che SĐT/email/@tên, spam, ngôn ngữ, hashtag. Đổi bộ này phải tăng `PIPELINE_VERSION`. Hiện là `clean-v2` (sửa lỗi làm hỏng số, ngày giờ, phần trăm, emoji ghép của v1); `step_clean` tự làm lại dòng khác phiên bản |
 | Dataset | `pipeline/datasets.py` | Tải UIT-VSFC/UIT-VSMEC, làm sạch bằng cùng hàm, kiểm tra rò rỉ train↔test |
 | Huấn luyện, đánh giá | `models/sentiment/train.py` | Mỗi lần chạy ghi `model_runs` và thư mục `data/models/<mã>` |
 | Dự đoán | `models/sentiment/predict.py` | Dùng mô hình đang được chọn |

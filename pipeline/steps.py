@@ -8,7 +8,7 @@ import math
 from collections import Counter
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, select
 
 from config.settings import settings
 from pipeline import DATASETS_DIR
@@ -43,6 +43,9 @@ def step_collect(by: str = "cli") -> None:
 def step_clean(by: str = "cli") -> None:
     """PL-02: làm sạch bài mới (chưa có trong clean_posts); đánh dấu ngôn ngữ, spam, trùng lặp."""
     with pipeline_run("clean", by) as run, SessionLocal() as s:
+        # bản làm sạch của phiên bản cũ bị bỏ để làm lại bằng PIPELINE_VERSION hiện tại (bài thô còn nguyên)
+        stale = s.execute(delete(CleanPost).where(CleanPost.pipeline_version != PIPELINE_VERSION)).rowcount
+        s.commit()
         # trùng lặp = cùng tác giả (đã băm) đăng cùng nội dung đã làm sạch
         seen = {
             hashlib.sha1(f"{a}|{t}".encode()).hexdigest()
@@ -74,6 +77,7 @@ def step_clean(by: str = "cli") -> None:
             run.records_in += len(rows)
         run.records_out = run.records_in - stats["spam"] - stats["duplicate"]
         run.info.update(stats)
+        run.info["recleaned_old_version"] = stale
 
 
 def _usable(q):
