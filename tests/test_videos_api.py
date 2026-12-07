@@ -80,3 +80,15 @@ def test_detail_unknown_video_is_404(session):
     with pytest.raises(HTTPException) as exc:
         main.get_video("nope", session=session)
     assert exc.value.status_code == 404
+
+
+def test_posts_an_bai_da_lam_sach(session):
+    for i in (1, 2, 3):
+        session.add(RawPost(id=i, platform="youtube", post_id=f"p{i}", author_hash="h", content=f"nội dung {i}", category="c1" if i < 3 else "c2"))
+    session.add(CleanPost(raw_post_id=1, clean_text="nội dung 1", lang="vi", pipeline_version="clean-v2"))
+    session.add(CleanPost(raw_post_id=3, clean_text="nội dung 3", lang="vi", is_spam=True, pipeline_version="clean-v2"))  # spam cũng đã làm sạch
+    session.commit()
+
+    res = main.list_posts(page=1, page_size=20, platform=None, category=None, session=session)
+    assert res.total == 1 and [p.post_id for p in res.items] == ["p2"]
+    assert main.list_post_categories(session=session) == ["c1"]  # c2 chỉ còn bài đã làm sạch

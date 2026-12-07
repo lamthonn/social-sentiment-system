@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     tiktok_client_key: str = ""
     tiktok_client_secret: str = ""
 
+    # Threads (Lâm): access token của app Meta, quyền threads_basic + threads_keyword_search
+    threads_access_token: str = ""
+
     # Webapp: khóa ký JWT (để trống -> sinh ngẫu nhiên mỗi lần chạy API, đăng nhập lại sau restart)
     jwt_secret: str = ""
     jwt_expire_minutes: int = 480

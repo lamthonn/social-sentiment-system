@@ -47,6 +47,37 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
   - Người gán cần tài khoản phân tích viên trở lên.
   - Trang Tổng quan và Xu hướng trước đây trộn dữ liệu giả lập; sau lần chạy trends kế tiếp mới có lượt tách nguồn.
 
+## 2026-12-06 · Lâm (cùng Claude) · T-52: nút "Làm sạch dữ liệu" ở màn dữ liệu thô
+- **Sửa gì:** Màn Thu thập › Dữ liệu thô có nút "Làm sạch dữ liệu". Bấm vào mở hộp thoại liệt kê số bài đang chờ, 8 bước biến đổi văn bản theo thứ tự (NFC, che PII, bỏ URL, chữ thường, chuẩn dấu thanh, gộp ký tự lặp, teencode, khoảng trắng) và 3 cờ đánh dấu (ngôn ngữ, spam, trùng lặp), kèm nút "Chạy làm sạch" gọi bước `clean` có sẵn. Chạy xong tự tải lại bảng. Chỉ sửa frontend; các bước là chữ cố định, chưa chỉnh được (cần backend nếu muốn bật/tắt từng bước).
+- **File chính:** `frontend/src/CleanDataButton.tsx` (mới), `frontend/src/PostsTable.tsx`
+- **Ghi chú:** Nam không cần làm gì. Nếu đổi `clean_text`, nhớ sửa danh sách bước trong `CleanDataButton.tsx` cho khớp.
+
+## 2026-12-06 · Lâm (cùng Claude) · T-52: màn dữ liệu thô chỉ hiện bài chưa làm sạch
+- **Sửa gì:** `GET /posts` và `GET /posts/categories` (màn Thu thập › dữ liệu thô, chỉ admin) chỉ trả bài **chưa có** dòng trong `clean_posts`. Bài đã làm sạch (kể cả bị đánh dấu spam, trùng, không phải tiếng Việt) không còn hiện ở đây; xem chúng ở trang Dữ liệu đã phân tích (bật "Hiện cả spam/trùng lặp" để thấy cả bài bị loại). Dữ liệu trong DB không đổi. Thêm dòng giải thích trên màn dữ liệu thô.
+- **File chính:** `api/main.py` (file dùng chung, chỉ sửa `list_posts`, `list_post_categories` và thêm `_not_cleaned`), `frontend/src/PostsTable.tsx`, `tests/test_videos_api.py`
+- **Ghi chú:** Nam không cần làm gì. Sau lần làm sạch lại do đổi phiên bản, các bài đó tạm thời hiện lại ở màn thô cho tới khi chạy xong bước Làm sạch.
+
+## 2026-12-05 · Lâm (cùng Claude) · T-51: thẻ "Kết quả làm sạch" ở trang Pipeline
+- **Sửa gì:** Thêm thẻ hiện kết quả lượt làm sạch gần nhất ở trang Pipeline: số bài đã làm sạch, còn dùng được, spam, trùng lặp, theo ngôn ngữ, số chỗ che PII, hashtag, số bài làm lại do đổi phiên bản. Chỉ sửa frontend, đọc từ `/pipeline/runs?step=clean` có sẵn, không đổi API hay `api.ts`.
+- **File chính:** `frontend/src/CleanResultCard.tsx` (mới), `frontend/src/Pipeline.tsx` (thêm import và một dòng, file này thuộc phần trang webapp của Nam)
+- **Ghi chú:** Nam không cần làm gì. Thẻ chưa hiện phiên bản làm sạch (`clean-v2`) vì lượt chạy không ghi phiên bản; muốn hiện cần sửa backend.
+
+## 2026-12-05 · Lâm (cùng Claude) · T-51: làm sạch `clean-v2` (sửa lỗi số/ngày giờ/emoji), làm lại dữ liệu cũ
+- **Sửa gì:** Đo trên 435 bình luận YouTube thật (6 video thịnh hành VN) thì thấy `clean-v1` làm hỏng văn bản: `expand_teencode` tách rồi nối lại mọi token bằng khoảng trắng nên `75.500.000đ/lượng` thành `75. 500. 000đ / lượng`, `3,5%` thành `3, 5 %`, `10:30` thành `10: 30`, `don't` thành `don ' t`, và cắt rời emoji ghép. 126/435 bình luận (29%) đổi kết quả sau khi sửa. Nay thay từ tại chỗ, giữ nguyên ký tự còn lại; gộp emoji lặp theo từng emoji (`❤❤❤❤` thành `❤`). `PIPELINE_VERSION` = `clean-v2`. `step_clean` xóa các dòng `clean_posts` khác phiên bản rồi làm lại, nên đổi phiên bản là dữ liệu cũ tự được làm lại. Giả thuyết "còn entity/thẻ HTML" là **sai**: client đã gọi `textFormat=plainText`.
+- **File chính:** `preprocessing/text.py`, `preprocessing/test_text.py`, `pipeline/steps.py` (`step_clean`), `tests/test_reclean.py`
+- **Ghi chú:** **Nam phải làm:** chạy lại `python -m pipeline datasets` (bộ UIT làm sạch bằng cùng hàm), huấn luyện lại các mô hình, `python -m pipeline assess --all`, chạy `python -m pipeline clean` rồi `predict` (dự đoán cũ vẫn gắn với văn bản v1). Chưa gộp bộ `cleaner/teencode/tokenizer` cũ (QD-11 còn mở). Chưa xử lý: bình luận chỉ có emoji bị coi là spam và `unk`; dấu thời gian `0:00`; trùng nội dung giữa các tác giả (16/435).
+
+## 2026-12-04 · Lâm (cùng Claude) · T-50: triển khai bằng Docker lên server home
+- **Sửa gì:** Thêm `Dockerfile` (API, torch CPU), `frontend/Dockerfile` + `frontend/nginx.conf`, `docker-compose.prod.yml` (db + api + web, chỉ web mở cổng, bind IP Tailscale) và `.dockerignore`. API chạy với `--proxy-headers` để nhật ký truy cập ghi đúng IP người dùng thay vì IP nginx. Thêm mục 3.4 trong `TONG_QUAN.md`.
+- **File chính:** `Dockerfile`, `docker-compose.prod.yml`, `.dockerignore`, `frontend/Dockerfile`, `frontend/nginx.conf`, `TONG_QUAN.md`
+- **Ghi chú:** Không đổi code ứng dụng, `docker-compose.yml` dùng khi dev vẫn như cũ. Nam không cần làm gì.
+
+## 2026-12-04 · Lâm (cùng Claude) · T-49: thêm nền tảng Threads (khung client, chưa test bằng JSON thật)
+- **Sửa gì:** Thêm `collector/threads_client.py` (`search_posts` theo từ khóa, `iter_replies`, phân trang, thử lại khi bị giới hạn tốc độ) và `_parse_threads_post`, `collect_threads_post`, `discover_and_collect_threads` trong `collector/pipeline.py`. Bài gốc và reply đều lưu vào `raw_posts` với `platform='threads'`; `video_id` là ID bài gốc, reply có `parent_id` trỏ về bài gốc. Tác giả băm như các nền tảng khác; thiếu `username` thì dùng `unknown:<id>`. CLI: `python -m collector search --platform threads --query "giá vàng"` và `run --platform threads --video <id số>`.
+- **Chưa làm:** lập lịch định kỳ và giao diện chọn nền tảng Threads (chờ đối chiếu JSON thật); endpoint và tên field **chưa kiểm chứng**, cần gọi thử bằng token thật rồi đối chiếu `_parse_threads_post`.
+- **File chính:** `collector/threads_client.py`, `collector/pipeline.py`, `collector/__main__.py`, `config/settings.py`, `.env.example`, `tests/test_threads.py`
+- **Ghi chú:** Nam không cần làm gì. Ai muốn chạy Threads thì thêm `THREADS_ACCESS_TOKEN` vào `.env` (cần quyền `threads_basic`, `threads_keyword_search`).
+
 ## 2026-11-29 · Nam (cùng Claude) · Xóa `tools/`, chia lại phạm vi: Nam chỉ giữ mô hình, gán nhãn, dự đoán, bảo mật
 - **Sửa gì:** Xóa thư mục `tools/` (công cụ quản lý đọc `PROJECT.md` đã xóa, không còn chạy được). Chia lại phạm vi trong `TONG_QUAN.md` mục 6 và `CLAUDE.md`: Nam chỉ phụ trách 4 phần mô hình, gán nhãn, dự đoán, bảo mật; **thu thập và xử lý dữ liệu ưu tiên dùng code của Lâm**, Lâm phụ trách cả `preprocessing/text.py`, bước `collect`/`clean` và `pipeline/datasets.py`. Phần che SĐT/email/@tên (`mask_pii`) vẫn là phần bảo mật của Nam.
 - **File chính:** `tools/` (xóa), `TONG_QUAN.md` (mục 1.4, 6, 7), `CLAUDE.md`

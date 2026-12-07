@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { TablePaginationConfig } from 'antd/es/table'
 import { api, type RawPost } from './api'
+import CleanDataButton from './CleanDataButton'
 
 const { Text } = Typography
 
@@ -19,6 +20,7 @@ export default function PostsTable() {
   const [category, setCategory] = useState<string | undefined>(undefined)
   const [categoryOptions, setCategoryOptions] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     api.postCategories().then(setCategoryOptions).catch(() => {
@@ -36,7 +38,7 @@ export default function PostsTable() {
       })
       .catch(() => message.error('Không tải được dữ liệu bài đăng - kiểm tra API/kết nối DB'))
       .finally(() => setLoading(false))
-  }, [page, pageSize, platform, category])
+  }, [page, pageSize, platform, category, reloadKey])
 
   const columns = [
     {
@@ -96,6 +98,9 @@ export default function PostsTable() {
 
   return (
     <div>
+      <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+        Chỉ hiện bài chưa làm sạch. Sau khi chạy bước Làm sạch (trang Pipeline), bài chuyển sang trang Dữ liệu đã phân tích.
+      </Text>
       <Space style={{ marginBottom: 16 }}>
         <Text>Lọc nền tảng:</Text>
         <Select
@@ -124,6 +129,7 @@ export default function PostsTable() {
           }}
           options={categoryOptions.map((c) => ({ value: c, label: c }))}
         />
+        <CleanDataButton pending={total} onDone={() => { setPage(1); setReloadKey((k) => k + 1) }} />
       </Space>
       <Table
         rowKey="id"

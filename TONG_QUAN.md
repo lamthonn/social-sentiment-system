@@ -104,7 +104,7 @@ flowchart LR
 | Thành phần | Mã nguồn | Ghi chú |
 |---|---|---|
 | Thu thập | `collector/` | API chính thức; băm tác giả trước khi ghi DB. Chi tiết ở mục 2.2 |
-| Làm sạch | `preprocessing/text.py` | Unicode NFC, dấu thanh, teencode, emoji, che SĐT/email/@tên, spam, ngôn ngữ, hashtag. Đổi bộ này phải tăng `PIPELINE_VERSION` |
+| Làm sạch | `preprocessing/text.py` | Unicode NFC, dấu thanh, teencode, emoji, che SĐT/email/@tên, spam, ngôn ngữ, hashtag. Đổi bộ này phải tăng `PIPELINE_VERSION`. Hiện là `clean-v2` (sửa lỗi làm hỏng số, ngày giờ, phần trăm, emoji ghép của v1); `step_clean` tự làm lại dòng khác phiên bản |
 | Dataset | `pipeline/datasets.py` | Tải UIT-VSFC/UIT-VSMEC, làm sạch bằng cùng hàm, kiểm tra rò rỉ train↔test |
 | Huấn luyện, đánh giá | `models/sentiment/train.py` | Mỗi lần chạy ghi `model_runs` và thư mục `data/models/<mã>` |
 | Dự đoán | `models/sentiment/predict.py` | Dùng mô hình đang được chọn |
@@ -364,6 +364,17 @@ Quy trình thường dùng: thêm nguồn thu thập → bật thu thập tự �
 
 Giao diện lưu JWT trong `sessionStorage`; mã 401 phát sự kiện `sss-logout`. Vite chuyển `/api/*` sang `localhost:8000`. Kiểu dữ liệu phản hồi được khai báo tay trong `frontend/src/api.ts`.
 
+### 3.4. Triển khai lên server (Docker)
+
+`docker-compose.prod.yml` chạy 3 container: `db` (Postgres), `api` (FastAPI + scheduler, tự `migrate` khi khởi động) và `web` (nginx phục vụ bản build frontend, chuyển `/api/` sang `api`). Chỉ `web` mở cổng, bind theo `BIND_ADDR` (IP Tailscale để chỉ người trong Tailscale vào được) và `WEB_PORT` (mặc định 8600). API dùng torch bản CPU nên không có GPU thì chỉ chạy được dự đoán, không huấn luyện nhanh; mô hình và dữ liệu nằm trong volume `appdata` (`/app/data`).
+
+```bash
+# trên server, trong thư mục repo, sau khi tạo .env (xem .env.example, thêm BIND_ADDR và WEB_PORT)
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec api python -m security.users add <tên> --role admin --random
+# cập nhật: git pull rồi chạy lại lệnh up -d --build
+```
+
 ---
 
 ## 4. Kết quả thực nghiệm hiện có
@@ -446,7 +457,7 @@ Chưa có trong thuyết minh. Các mục có dấu * là kiến thức chung, c
 
 | Nguồn | Khả năng lấy bình luận công khai | Đánh giá cho đề tài |
 |---|---|---|
-| **Threads** (API chính thức) | Có `keyword_search` trên bài công khai, cần quyền `threads_keyword_search` qua duyệt ứng dụng của Meta | **Nên thử đầu tiên**: tiếng Việt, tìm theo từ khóa, đúng kiểu dữ liệu ngắn mang cảm xúc |
+| **Threads** (API chính thức) | Có `keyword_search` trên bài công khai, cần quyền `threads_keyword_search` qua duyệt ứng dụng của Meta | **Nên thử đầu tiên**: tiếng Việt, tìm theo từ khóa, đúng kiểu dữ liệu ngắn mang cảm xúc. **Đã có khung client (T-49, 04/12/2026), chưa test bằng JSON thật**; app Meta đã tạo, hai quyền ở trạng thái "Sẵn sàng thử nghiệm", chưa qua xét duyệt. Có thêm quyền `threads_trending_topics` (chủ đề thịnh hành), chưa dùng |
 | **Telegram** (nhóm, kênh công khai)* | Đọc được bằng API chính thức (Telethon, cần `api_id`), không phải duyệt | Dễ làm, nhiều nhóm tiếng Việt về tài chính, tin tức; cần cân nhắc quyền riêng tư vì tin nhắn nhóm |
 | **Tin tức qua RSS và Google Trends***: không có bình luận | Tiêu đề, thời điểm, từ khóa tìm kiếm tăng nhanh | Dùng làm tín hiệu xu hướng chung để đối chiếu, không dùng để huấn luyện cảm xúc |
 | **Facebook** (Graph API) | Đọc bình luận của Page công khai cần tính năng Page Public Content Access, duyệt ứng dụng nghiêm ngặt; trường `id` của bình luận không còn trả về theo cách này | Nhiều người Việt dùng nhất nhưng khó nhất; Meta Content Library dành cho nhà nghiên cứu thuộc tổ chức học thuật, cần xin qua trường |

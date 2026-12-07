@@ -41,6 +41,16 @@ class CleanTextTest(unittest.TestCase):
         self.assertEqual(detect_lang("so expensive, cannot believe it"), "other")
         self.assertEqual(detect_lang("great video, thanks for sharing"), "other")
 
+    def test_numbers_and_punct_untouched(self):
+        # clean-v1 làm hỏng các chuỗi này (tách token rồi nối bằng khoảng trắng)
+        self.assertEqual(clean_text("Giá 75.500.000đ/lượng, tăng 3,5% nhé").text, "giá 75.500.000đ/lượng, tăng 3,5% nhé")
+        self.assertEqual(clean_text("Lúc 10:30 ngày 25/12/2026").text, "lúc 10:30 ngày 25/12/2026")
+        self.assertEqual(clean_text("hay quá~~ (đẹp) e-mail").text, "hay quá~~ (đẹp) e-mail")
+
+    def test_emoji_sequence_not_split(self):
+        self.assertEqual(clean_text("afro🙂‍↔️🙂‍↔️").text, "afro🙂‍↔️")
+        self.assertEqual(clean_text("❤❤❤❤").text, "❤")
+
     def test_url_removed(self):
         self.assertEqual(clean_text("xem ở https://abc.vn/x?y=1 nhé").text, "xem ở nhé")
 

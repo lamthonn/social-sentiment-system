@@ -25,7 +25,7 @@ def main() -> None:
 
     run_parser = sub.add_parser("run", help="Thu thập 1 lần rồi thoát")
     run_parser.add_argument(
-        "--platform", choices=["youtube", "tiktok"], default="youtube",
+        "--platform", choices=["youtube", "tiktok", "threads"], default="youtube",
         help="Nền tảng thu thập (mặc định: youtube)",
     )
     run_parser.add_argument(
@@ -43,6 +43,10 @@ def main() -> None:
 
     search_parser = sub.add_parser(
         "search", help="Tìm video YouTube mới theo từ khóa rồi thu thập comment luôn (không cần biết trước video ID)"
+    )
+    search_parser.add_argument(
+        "--platform", choices=["youtube", "threads"], default="youtube",
+        help="Nền tảng tìm kiếm (mặc định: youtube; threads dùng keyword_search, cần THREADS_ACCESS_TOKEN)",
     )
     search_parser.add_argument("--query", required=True, help="Từ khóa tìm kiếm (VD: \"giá vàng\")")
     search_parser.add_argument(
@@ -70,6 +74,8 @@ def main() -> None:
 
         if args.platform == "youtube":
             from collector.youtube_client import extract_video_id
+        elif args.platform == "threads":
+            from collector.threads_client import extract_video_id
         else:
             from collector.tiktok_client import extract_video_id
 
@@ -77,6 +83,15 @@ def main() -> None:
         results = collect_many(args.platform, videos, max_pages=args.max_pages)
         for video_id, count in results.items():
             print(f"[{args.platform}] {video_id}: {count} comment mới")
+
+    elif args.command == "search" and args.platform == "threads":
+        from collector.pipeline import discover_and_collect_threads
+
+        results = discover_and_collect_threads(args.query, max_pages=args.max_pages or 1)
+        if not results:
+            print(f"Không tìm thấy bài Threads nào khớp từ khóa '{args.query}'")
+        for post_id, info in results.items():
+            print(f"{post_id} - {info['title']}: {info['inserted']} bản ghi mới")
 
     elif args.command == "search":
         from collector.pipeline import discover_and_collect_youtube
