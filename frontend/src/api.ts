@@ -341,7 +341,7 @@ export const dashboardApi = {
 // (Nam, T-16) gán nhãn: hàng đợi, gán độc lập, độ đồng thuận, nhập CSV, tập vàng
 export type LabelTask = 'sentiment' | 'emotion'
 export interface LabelNext {
-  item: { id: number; clean_text: string; category: string | null; shared: boolean } | null
+  item: { id: number; clean_text: string; category: string | null; video_title?: string | null; shared: boolean } | null
   progress: { done: number; total: number; remaining: number }
   labels: string[]
 }
