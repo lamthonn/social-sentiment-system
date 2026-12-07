@@ -15,6 +15,23 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-07 · Nam (cùng Claude) · Ghép T-53 của Lâm: phần mô hình, gán nhãn, giả lập, bảo mật theo 2 bộ bảng train/predict
+- **Sửa gì:** (Lâm đã đổi `pipeline/steps.py` và `api/app_routes.py`; đây là phần còn lại bên Nam)
+  - **Giả lập** (`pipeline/simulate.py`): luồng bình luận giả lập ghi vào bộ **dự đoán** (`predict_raw_posts`). Từ T-53, xu hướng, giám sát và Tổng quan chỉ đọc bộ này; nếu vẫn ghi vào `raw_posts`, dữ liệu giả lập sẽ không hiện ở đâu.
+    - `simulate --purge` xóa ở cả hai bộ.
+    - Lệnh mới `simulate --move` chuyển luồng cũ từ bộ train sang bộ dự đoán mà không sinh lại, nên `data/datasets/social/` (tập chấm mô hình) không đổi.
+  - **Gán nhãn** (`pipeline/labeling.py`): ghi rõ đọc bộ **train** (`datasets.TRAIN`), vì nhãn vàng dùng để huấn luyện và chấm mô hình.
+  - **Thực nghiệm cả chuỗi** (`experiments/e2e_eval.py`): đọc bộ dự đoán. Kiểm tra "không lọt ID gốc" quét cả hai bộ bảng thô.
+  - **Mã hóa** (`security/crypto.py`): `status` và `encrypt-existing` tính cả `raw_posts` lẫn `predict_raw_posts`.
+  - **Đổi tên lần huấn luyện** (`models/sentiment/rename_runs.py`): cập nhật `model_name` ở cả `analysis_results` và `predict_analysis_results`.
+- **Đã chạy trên máy Nam:**
+  - `simulate --move` (1.501 bài), rồi `clean --dataset predict`, `predict`, `trends` (32 chủ đề) và `monitor`.
+  - `e2e_eval` cho số liệu như trước khi tách (quan điểm F1 0,893, cảm xúc 0,863, xu hướng đúng 4/6) và đạt 12/12 kiểm tra bảo mật.
+  - 95 test đạt, frontend build đạt.
+- **File chính:** `pipeline/simulate.py`, `pipeline/__main__.py`, `pipeline/labeling.py`, `pipeline/__init__.py`, `experiments/e2e_eval.py`, `security/crypto.py`, `models/sentiment/rename_runs.py`, `TONG_QUAN.md`.
+- **Ghi chú cho Lâm:**
+  - Máy nào còn dữ liệu giả lập ở bộ train thì chạy `python -m pipeline simulate --move`, rồi `clean --dataset predict`, `predict` và `trends`.
+  - Bộ dự đoán chưa có nguồn thu thập nào: cần thêm từ khóa hoặc kênh có `dataset='predict'` trên giao diện thì `python -m pipeline run` mới có dữ liệu thật.
 ## 2026-12-07 · Lâm (cùng Claude) · T-53: tách hệ thống thành 2 pipeline (menu 1 tạo model, menu 2 dự đoán), 2 bộ bảng dữ liệu
 - **Sửa gì:**
   - Hai bộ bảng: bộ train giữ nguyên các bảng cũ (dữ liệu đang có thuộc bộ này), bộ predict là 5 bảng mới `predict_*` (`PredictRawPost`, `PredictCleanPost`, `PredictAnalysisResult`, `PredictVideoMeta`, `PredictVideoStatSnapshot`). `storage/datasets.py` chọn bộ; `search_queries`/`tracked_videos`/`tracked_channels` thêm cột `dataset`; `scheduler_state` thêm cột `target_posts` và dòng id=2.

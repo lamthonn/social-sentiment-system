@@ -320,7 +320,7 @@
     "Bảo mật đầu cuối: 12/12 kiểm tra đạt.",
     "LƯU Ý: luồng bình luận là dữ liệu GIẢ LẬP (pipeline/simulate.py), xu hướng được cài sẵn; số liệu kiểm chứng cơ chế của cả chuỗi, không phải kết quả trên dữ liệu thật."
   ],
-  "created_at": "2026-11-23T19:48:31",
+  "created_at": "2026-12-07T16:02:31",
   "env": {
     "python": "3.14.7",
     "platform": "Windows-11-10.0.22621-SP0",

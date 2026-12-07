@@ -6,7 +6,7 @@
   python -m pipeline run                            # collect -> clean -> predict -> trends -> monitor
   python -m pipeline select --task sentiment --run-code <mã lần huấn luyện>   # chọn tay (phải qua cổng kiểm định, hoặc --force)
   python -m pipeline select --task sentiment --auto                         # bỏ chọn tay, quay lại chọn tự động (QD-12)
-  python -m pipeline simulate [--seed 42] [--days 21] | simulate --purge    # dữ liệu MXH GIẢ LẬP (khi chưa có dữ liệu thật)
+  python -m pipeline simulate [--seed 42] [--days 21] | simulate --purge | simulate --move   # dữ liệu MXH GIẢ LẬP (--move: chuyển bản cũ sang bộ dự đoán, T-53)
   python -m pipeline ensemble --task sentiment      # mô hình kết hợp 2-3 họ (models/sentiment/ensemble.py)
   python -m pipeline label-queue --task sentiment --n 200   # T-16: xuất bình luận mô hình phân vân nhất để người gán trước
   python -m pipeline label-import --task sentiment --file data/datasets/labeling/x.csv --user nam   # T-16: nhập nhãn gán ngoài
@@ -54,6 +54,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--days", type=int, default=21)
     p.add_argument("--purge", action="store_true", help="chỉ xóa dữ liệu giả lập khỏi CSDL")
+    p.add_argument("--move", action="store_true", help="T-53: chuyển luồng giả lập cũ từ bộ train sang bộ dự đoán (không sinh lại)")
     p.add_argument("--by", default="cli")
     p = sub.add_parser("ensemble")
     p.add_argument("--task", choices=["sentiment", "emotion"], required=True)
@@ -122,6 +123,11 @@ def main() -> None:
             if args.purge:
                 run.records_out = simulate.purge()
                 print(f"Đã xóa {run.records_out} bài giả lập")
+                return
+            if args.move:
+                run.records_out = simulate.move_to_predict()
+                run.info["moved_to"] = "predict"
+                print(f"Đã chuyển {run.records_out} bài giả lập sang bộ dự đoán - chạy tiếp: clean --dataset predict, predict, trends")
                 return
             meta = simulate.run(seed=args.seed, days=args.days)
             run.records_out = meta["stream"]["posts"]

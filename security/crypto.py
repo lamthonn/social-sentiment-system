@@ -78,16 +78,22 @@ class EncryptedText(TypeDecorator):
         return None if value is None else decrypt(value)
 
 
+# T-53: hai bộ bảng thô (train / dự đoán) cùng cột content mã hóa. Tên bảng cố định, không lấy từ đầu vào.
+RAW_TABLES = ("raw_posts", "predict_raw_posts")
+
+
 def _status(session) -> tuple[int, int]:
     from sqlalchemy import text
 
-    total = session.execute(text("SELECT count(*) FROM raw_posts")).scalar() or 0
-    enc = session.execute(text("SELECT count(*) FROM raw_posts WHERE content LIKE 'enc1:%'")).scalar() or 0
+    total = enc = 0
+    for table in RAW_TABLES:
+        total += session.execute(text(f"SELECT count(*) FROM {table}")).scalar() or 0
+        enc += session.execute(text(f"SELECT count(*) FROM {table} WHERE content LIKE 'enc1:%'")).scalar() or 0
     return total, enc
 
 
 def encrypt_existing(batch: int = 500) -> int:
-    """Mã hóa các dòng raw_posts còn dạng rõ (đọc/ghi bằng SQL thô để không qua EncryptedText)."""
+    """Mã hóa các dòng còn dạng rõ ở cả hai bộ bảng thô (đọc/ghi bằng SQL thô để không qua EncryptedText)."""
     from sqlalchemy import text
 
     from storage.database import SessionLocal
@@ -96,15 +102,16 @@ def encrypt_existing(batch: int = 500) -> int:
         raise SystemExit("Chưa đặt DATA_ENCRYPTION_KEY trong .env")
     done = 0
     with SessionLocal() as s:
-        while True:
-            rows = s.execute(text("SELECT id, content FROM raw_posts WHERE content NOT LIKE 'enc1:%' ORDER BY id LIMIT :n"),
-                             {"n": batch}).all()
-            if not rows:
-                break
-            for rid, content in rows:
-                s.execute(text("UPDATE raw_posts SET content = :c WHERE id = :i"), {"c": encrypt(content), "i": rid})
-            s.commit()
-            done += len(rows)
+        for table in RAW_TABLES:
+            while True:
+                rows = s.execute(text(f"SELECT id, content FROM {table} WHERE content NOT LIKE 'enc1:%' ORDER BY id LIMIT :n"),
+                                 {"n": batch}).all()
+                if not rows:
+                    break
+                for rid, content in rows:
+                    s.execute(text(f"UPDATE {table} SET content = :c WHERE id = :i"), {"c": encrypt(content), "i": rid})
+                s.commit()
+                done += len(rows)
     return done
 
 
@@ -122,6 +129,6 @@ if __name__ == "__main__":
 
         with SessionLocal() as s:
             total, enc = _status(s)
-        print(f"Khóa: {'đã đặt' if encryption_enabled() else 'CHƯA ĐẶT'} | raw_posts: {enc}/{total} dòng đã mã hóa")
+        print(f"Khóa: {'đã đặt' if encryption_enabled() else 'CHƯA ĐẶT'} | raw_posts + predict_raw_posts: {enc}/{total} dòng đã mã hóa")
     else:
         raise SystemExit(__doc__)
