@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Descriptions, Drawer, Input, List, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import type { TablePaginationConfig } from 'antd/es/table'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
-import { api, type VideoDetail, type VideoInfo } from './api'
+import { api, type Dataset, type VideoDetail, type VideoInfo } from './api'
 
 const { Text, Link } = Typography
 
@@ -11,14 +11,14 @@ const num = (v: number | null) => (v === null ? '—' : v.toLocaleString('vi-VN'
 const when = (v: string | null) => (v ? new Date(v + 'Z').toLocaleString('vi-VN') : '—')
 const youtubeUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`
 
-function VideoDrawer({ videoId, onClose }: { videoId: string | null; onClose: () => void }) {
+function VideoDrawer({ videoId, dataset, onClose }: { videoId: string | null; dataset: Dataset; onClose: () => void }) {
   const [detail, setDetail] = useState<VideoDetail | null>(null)
 
   useEffect(() => {
     setDetail(null)
     if (!videoId) return
-    api.videos.detail(videoId).then(setDetail).catch(() => message.error('Không tải được chi tiết video'))
-  }, [videoId])
+    api.videos.detail(videoId, dataset).then(setDetail).catch(() => message.error('Không tải được chi tiết video'))
+  }, [videoId, dataset])
 
   const v = detail?.video
   const series = (detail?.snapshots ?? []).map((s) => ({
@@ -95,7 +95,7 @@ function VideoDrawer({ videoId, onClose }: { videoId: string | null; onClose: ()
   )
 }
 
-export default function VideosTab() {
+export default function VideosTab({ dataset = 'train' }: { dataset?: Dataset }) {
   const [data, setData] = useState<VideoInfo[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -107,11 +107,11 @@ export default function VideosTab() {
 
   useEffect(() => {
     setLoading(true)
-    api.videos.list({ page, pageSize, q, sort })
+    api.videos.list({ page, pageSize, q, sort, dataset })
       .then((res) => { setData(res.items); setTotal(res.total) })
       .catch(() => message.error('Không tải được danh sách video'))
       .finally(() => setLoading(false))
-  }, [page, pageSize, q, sort])
+  }, [page, pageSize, q, sort, dataset])
 
   const columns = [
     {
@@ -163,7 +163,7 @@ export default function VideosTab() {
         pagination={{ current: page, pageSize, total, showSizeChanger: true, showTotal: (t) => `${t} video` }}
         onChange={(p: TablePaginationConfig) => { setPage(p.current ?? 1); setPageSize(p.pageSize ?? 20) }}
       />
-      <VideoDrawer videoId={selected} onClose={() => setSelected(null)} />
+      <VideoDrawer videoId={selected} dataset={dataset} onClose={() => setSelected(null)} />
     </div>
   )
 }

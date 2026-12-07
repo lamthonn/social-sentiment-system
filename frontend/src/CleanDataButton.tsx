@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Modal, Space, Steps, Tag, Typography, message } from 'antd'
-import { api, modelApi } from './api'
+import { api, modelApi, type Dataset } from './api'
 
 const { Text, Paragraph } = Typography
 
@@ -22,7 +22,7 @@ const FLAGS = [
 ]
 
 /** Nút "Làm sạch dữ liệu": hiện các bước làm sạch và cho chạy bước `clean`; chạy xong gọi `onDone`. */
-export default function CleanDataButton({ pending, onDone }: { pending: number; onDone: () => void }) {
+export default function CleanDataButton({ dataset = 'train', pending, onDone }: { dataset?: Dataset; pending?: number; onDone: () => void }) {
   const [open, setOpen] = useState(false)
   const [running, setRunning] = useState(false)
   const timer = useRef<ReturnType<typeof setInterval>>(undefined)
@@ -32,12 +32,12 @@ export default function CleanDataButton({ pending, onDone }: { pending: number; 
   const waitUntilDone = () => {
     timer.current = setInterval(async () => {
       try {
-        const r = await api.pipelineRuns(1, 'clean')
-        if (r.running.includes('clean')) return
+        const r = await api.pipelineRuns(1, 'clean', dataset)
+        if (r.running.includes(`clean:${dataset}`)) return
         clearInterval(timer.current)
         setRunning(false)
         const last = r.items.find((x) => x.step === 'clean')
-        if (last?.status === 'failed') message.error('Làm sạch bị lỗi, xem chi tiết ở trang Pipeline')
+        if (last?.status === 'failed') message.error('Làm sạch bị lỗi, xem chi tiết ở Lịch sử chạy')
         else message.success(`Làm sạch xong: ${last?.records_in ?? 0} bài`)
         onDone()
       } catch { /* lỗi mạng thoáng qua: thử lại ở lượt sau */ }
@@ -47,7 +47,7 @@ export default function CleanDataButton({ pending, onDone }: { pending: number; 
   const start = async () => {
     setRunning(true)
     try {
-      await modelApi.runStep({ step: 'clean' })
+      await modelApi.runStep({ step: 'clean', dataset })
       message.success('Đã bắt đầu làm sạch')
       waitUntilDone()
     } catch (e) {
@@ -65,8 +65,8 @@ export default function CleanDataButton({ pending, onDone }: { pending: number; 
           <Button key="run" type="primary" loading={running} onClick={start}>Chạy làm sạch</Button>,
         ]}>
         <Alert type="info" showIcon style={{ marginBottom: 16 }}
-          message={<>Đang có <b>{pending}</b> bài chưa làm sạch (theo bộ lọc hiện tại).</>}
-          description="Bài sau khi làm sạch sẽ chuyển sang trang Dữ liệu đã phân tích. Nội dung gốc không bị sửa hay xóa." />
+          message={pending === undefined ? 'Làm sạch các bài mới thu (chưa có bản làm sạch).' : <>Đang có <b>{pending}</b> bài chưa làm sạch (theo bộ lọc hiện tại).</>}
+          description="Bài sau khi làm sạch sẽ chuyển sang mục Làm sạch. Nội dung gốc không bị sửa hay xóa." />
         <Paragraph strong style={{ marginBottom: 8 }}>1. Biến đổi văn bản (theo thứ tự)</Paragraph>
         <Steps direction="vertical" size="small" current={-1}
           items={TRANSFORMS.map((t) => ({ title: t.title, description: t.desc }))} />

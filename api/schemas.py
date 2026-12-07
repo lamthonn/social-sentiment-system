@@ -1,7 +1,8 @@
 """Pydantic schema cho response của API (tách khỏi model ORM ở storage/models.py)."""
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RawPostOut(BaseModel):
@@ -35,6 +36,7 @@ class SearchQueryIn(BaseModel):
     max_videos: int = 10
     published_within_days: int = 7
     enabled: bool = True
+    dataset: Literal["train", "predict"] = "train"  # T-53: cấu hình này thuộc bộ dữ liệu nào
 
 
 class SearchQueryOut(SearchQueryIn):
@@ -49,6 +51,7 @@ class TrackedVideoIn(BaseModel):
     video_id: str  # chấp nhận ID thuần hoặc URL đầy đủ - server tự trích ID
     label: str | None = None
     enabled: bool = True
+    dataset: Literal["train", "predict"] = "train"
 
 
 class TrackedVideoOut(BaseModel):
@@ -60,6 +63,7 @@ class TrackedVideoOut(BaseModel):
     label: str | None
     enabled: bool
     created_at: datetime
+    dataset: str = "train"
 
 
 class TrackedChannelIn(BaseModel):
@@ -67,6 +71,7 @@ class TrackedChannelIn(BaseModel):
     label: str | None = None
     max_videos: int = 10
     enabled: bool = True
+    dataset: Literal["train", "predict"] = "train"
 
 
 class TrackedChannelOut(BaseModel):
@@ -79,16 +84,41 @@ class TrackedChannelOut(BaseModel):
     max_videos: int
     enabled: bool
     created_at: datetime
+    dataset: str = "train"
+
+
+class CleanPostOut(BaseModel):
+    """Một bài đã làm sạch (T-53): chỉ clean_text đã che PII, không trả nội dung gốc."""
+    id: int
+    platform: str
+    category: str | None
+    clean_text: str
+    lang: str
+    is_spam: bool
+    is_duplicate: bool
+    processed_at: datetime
+
+
+class CleanPostListResponse(BaseModel):
+    items: list[CleanPostOut]
+    total: int
+    page: int
+    page_size: int
 
 
 class SchedulerStatusOut(BaseModel):
     enabled: bool
     poll_interval_minutes: int
     next_run_at: datetime | None
+    dataset: str = "train"
+    target_posts: int | None = None  # số bình luận mục tiêu; job tự tắt khi đạt (NULL = không giới hạn)
+    total_posts: int = 0  # số bình luận đang có trong bộ dữ liệu
 
 
 class SchedulerToggleIn(BaseModel):
     enabled: bool
+    dataset: Literal["train", "predict"] = "train"
+    target_posts: int | None = Field(None, ge=1)  # chỉ gửi khi muốn đổi mục tiêu; bỏ trống = giữ nguyên
 
 
 # ===== Lâm: xem video đã thu thập và số liệu theo thời gian =====

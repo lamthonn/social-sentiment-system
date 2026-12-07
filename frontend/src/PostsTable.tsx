@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { TablePaginationConfig } from 'antd/es/table'
-import { api, type RawPost } from './api'
+import { api, type Dataset, type RawPost } from './api'
 import CleanDataButton from './CleanDataButton'
 
 const { Text } = Typography
@@ -11,7 +11,7 @@ function formatDateTime(value: string | null): string {
   return new Date(value).toLocaleString('vi-VN')
 }
 
-export default function PostsTable() {
+export default function PostsTable({ dataset = 'train' }: { dataset?: Dataset }) {
   const [data, setData] = useState<RawPost[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -23,22 +23,22 @@ export default function PostsTable() {
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
-    api.postCategories().then(setCategoryOptions).catch(() => {
+    api.postCategories(dataset).then(setCategoryOptions).catch(() => {
       // Không chặn màn hình nếu lỗi - chỉ là dropdown filter, không có cũng không sao.
     })
-  }, [])
+  }, [dataset])
 
   useEffect(() => {
     setLoading(true)
     api
-      .posts({ page, pageSize, platform, category })
+      .posts({ page, pageSize, platform, category, dataset })
       .then((res) => {
         setData(res.items)
         setTotal(res.total)
       })
       .catch(() => message.error('Không tải được dữ liệu bài đăng - kiểm tra API/kết nối DB'))
       .finally(() => setLoading(false))
-  }, [page, pageSize, platform, category, reloadKey])
+  }, [page, pageSize, platform, category, reloadKey, dataset])
 
   const columns = [
     {
@@ -99,7 +99,7 @@ export default function PostsTable() {
   return (
     <div>
       <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-        Chỉ hiện bài chưa làm sạch. Sau khi chạy bước Làm sạch (trang Pipeline), bài chuyển sang trang Dữ liệu đã phân tích.
+        Chỉ hiện bài chưa làm sạch. Sau khi làm sạch, bài chuyển sang mục Làm sạch của cùng menu.
       </Text>
       <Space style={{ marginBottom: 16 }}>
         <Text>Lọc nền tảng:</Text>
@@ -129,7 +129,7 @@ export default function PostsTable() {
           }}
           options={categoryOptions.map((c) => ({ value: c, label: c }))}
         />
-        <CleanDataButton pending={total} onDone={() => { setPage(1); setReloadKey((k) => k + 1) }} />
+        <CleanDataButton dataset={dataset} pending={total} onDone={() => { setPage(1); setReloadKey((k) => k + 1) }} />
       </Space>
       <Table
         rowKey="id"

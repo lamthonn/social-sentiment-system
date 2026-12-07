@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from api.schemas import (
     PostListResponse,
     RawPostOut,
+    CleanPostListResponse,
+    CleanPostOut,
     SchedulerStatusOut,
     SchedulerToggleIn,
     SearchQueryIn,
@@ -27,6 +29,7 @@ from api.schemas import (
 from api.app_routes import router as app_router
 from api.security_mw import AuthMiddleware
 from collector import scheduler as job_scheduler
+from storage import datasets
 from config.settings import settings
 from storage.database import get_session
 from storage.models import (
@@ -82,7 +85,9 @@ def health() -> dict:
 
 
 @app.get("/stats", response_model=StatsResponse)
-def stats(session: Session = Depends(get_session)) -> StatsResponse:
+def stats(dataset: str = "predict", session: Session = Depends(get_session)) -> StatsResponse:
+    ds = _ds(dataset)
+    RawPost, AnalysisResult = ds.RawPost, ds.AnalysisResult
     total_posts = session.scalar(select(func.count()).select_from(RawPost)) or 0
     # đếm số bài đã có nhãn quan điểm (không đếm trùng khi cùng bài có kết quả của nhiều task/mô hình)
     analyzed = session.scalar(
@@ -91,9 +96,17 @@ def stats(session: Session = Depends(get_session)) -> StatsResponse:
     return StatsResponse(total_posts=total_posts, analyzed=analyzed)
 
 
-def _not_cleaned():
-    """Điều kiện SQL: bài thô chưa có dòng trong clean_posts."""
-    return ~exists().where(CleanPost.raw_post_id == RawPost.id)
+def _ds(name: str | None):
+    """Tên bộ dữ liệu từ query -> Dataset (T-53). Tên lạ -> 400."""
+    try:
+        return datasets.get(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _not_cleaned(ds):
+    """Điều kiện SQL: bài thô của bộ `ds` chưa có dòng trong bảng làm sạch."""
+    return ~exists().where(ds.CleanPost.raw_post_id == ds.RawPost.id)
 
 
 @app.get("/posts", response_model=PostListResponse)
@@ -102,13 +115,16 @@ def list_posts(
     page_size: int = Query(20, ge=1, le=100),
     platform: str | None = None,
     category: str | None = None,
+    dataset: str = "train",
     session: Session = Depends(get_session),
 ) -> PostListResponse:
     """Danh sách bài đăng/comment đã thu thập nhưng CHƯA làm sạch, mới nhất trước, có phân trang.
 
     Bài đã có bản làm sạch (clean_posts) không hiện ở đây nữa, xem chúng ở trang Dữ liệu đã phân tích."""
-    query = select(RawPost).where(_not_cleaned())
-    count_query = select(func.count()).select_from(RawPost).where(_not_cleaned())
+    ds = _ds(dataset)
+    RawPost = ds.RawPost
+    query = select(RawPost).where(_not_cleaned(ds))
+    count_query = select(func.count()).select_from(RawPost).where(_not_cleaned(ds))
     if platform:
         query = query.where(RawPost.platform == platform)
         count_query = count_query.where(RawPost.platform == platform)
@@ -135,33 +151,72 @@ def list_posts(
 
 
 @app.get("/posts/categories", response_model=list[str])
-def list_post_categories(session: Session = Depends(get_session)) -> list[str]:
-    """Danh sách category khác nhau đang có trong raw_posts (để FE làm dropdown lọc)."""
+def list_post_categories(dataset: str = "train", session: Session = Depends(get_session)) -> list[str]:
+    """Danh sách category khác nhau đang có trong bảng bài thô của bộ dữ liệu (để FE làm dropdown lọc)."""
+    ds = _ds(dataset)
+    RawPost = ds.RawPost
     rows = session.execute(
-        select(RawPost.category).where(RawPost.category.is_not(None), _not_cleaned()).distinct().order_by(RawPost.category)
+        select(RawPost.category).where(RawPost.category.is_not(None), _not_cleaned(ds)).distinct().order_by(RawPost.category)
     ).scalars().all()
     return list(rows)
+
+
+@app.get("/clean-posts", response_model=CleanPostListResponse)
+def list_clean_posts(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    dataset: str = "train",
+    flag: str | None = Query(None, pattern="^(usable|spam|duplicate|other_lang)$"),
+    session: Session = Depends(get_session),
+) -> CleanPostListResponse:
+    """(T-53) Bài đã làm sạch của một bộ dữ liệu, mới nhất trước. flag: usable (dùng được), spam, duplicate, other_lang."""
+    ds = _ds(dataset)
+    RawPost, CleanPost = ds.RawPost, ds.CleanPost
+    cond = {
+        None: None,
+        "usable": and_(CleanPost.lang == "vi", CleanPost.is_spam.is_(False), CleanPost.is_duplicate.is_(False)),
+        "spam": CleanPost.is_spam.is_(True),
+        "duplicate": CleanPost.is_duplicate.is_(True),
+        "other_lang": CleanPost.lang != "vi",
+    }[flag]
+    query = select(CleanPost, RawPost.platform, RawPost.category).join(RawPost, RawPost.id == CleanPost.raw_post_id)
+    count_query = select(func.count()).select_from(CleanPost)
+    if cond is not None:
+        query = query.where(cond)
+        count_query = count_query.where(cond)
+    rows = session.execute(
+        query.order_by(CleanPost.processed_at.desc(), CleanPost.raw_post_id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return CleanPostListResponse(
+        items=[CleanPostOut(
+            id=c.raw_post_id, platform=platform, category=category, clean_text=c.clean_text, lang=c.lang,
+            is_spam=c.is_spam, is_duplicate=c.is_duplicate, processed_at=c.processed_at,
+        ) for c, platform, category in rows],
+        total=session.scalar(count_query) or 0, page=page, page_size=page_size,
+    )
 
 
 # ===== Bật/tắt job thu thập tự động (scheduler chạy nền trong tiến trình API - xem collector/scheduler.py) =====
 
 
 @app.get("/scheduler", response_model=SchedulerStatusOut)
-def scheduler_status() -> SchedulerStatusOut:
-    return SchedulerStatusOut(**job_scheduler.status())
+def scheduler_status(dataset: str = "train") -> SchedulerStatusOut:
+    return SchedulerStatusOut(**job_scheduler.status(_ds(dataset).name))
 
 
 @app.post("/scheduler/toggle", response_model=SchedulerStatusOut)
 def scheduler_toggle(payload: SchedulerToggleIn) -> SchedulerStatusOut:
-    return SchedulerStatusOut(**job_scheduler.set_enabled(payload.enabled))
+    return SchedulerStatusOut(**job_scheduler.set_enabled(
+        payload.dataset, payload.enabled, payload.target_posts, set_target=payload.target_posts is not None,
+    ))
 
 
 # ===== Cấu hình collector (thay cho sửa .env - scheduler đọc trực tiếp từ DB, có hiệu lực ngay) =====
 
 
 @app.get("/search-queries", response_model=list[SearchQueryOut])
-def list_search_queries(session: Session = Depends(get_session)):
-    return session.execute(select(SearchQuery).order_by(SearchQuery.id)).scalars().all()
+def list_search_queries(dataset: str = "train", session: Session = Depends(get_session)):
+    return session.execute(select(SearchQuery).where(SearchQuery.dataset == _ds(dataset).name).order_by(SearchQuery.id)).scalars().all()
 
 
 @app.post("/search-queries", response_model=SearchQueryOut, status_code=201)
@@ -195,8 +250,8 @@ def delete_search_query(query_id: int, session: Session = Depends(get_session)):
 
 
 @app.get("/tracked-videos", response_model=list[TrackedVideoOut])
-def list_tracked_videos(session: Session = Depends(get_session)):
-    return session.execute(select(TrackedVideo).order_by(TrackedVideo.id)).scalars().all()
+def list_tracked_videos(dataset: str = "train", session: Session = Depends(get_session)):
+    return session.execute(select(TrackedVideo).where(TrackedVideo.dataset == _ds(dataset).name).order_by(TrackedVideo.id)).scalars().all()
 
 
 @app.post("/tracked-videos", response_model=TrackedVideoOut, status_code=201)
@@ -204,12 +259,16 @@ def create_tracked_video(payload: TrackedVideoIn, session: Session = Depends(get
     video_id = _normalize_video_id(payload.platform, payload.video_id)
 
     existing = session.execute(
-        select(TrackedVideo).where(TrackedVideo.platform == payload.platform, TrackedVideo.video_id == video_id)
+        select(TrackedVideo).where(
+            TrackedVideo.platform == payload.platform, TrackedVideo.video_id == video_id, TrackedVideo.dataset == payload.dataset,
+        )
     ).first()
     if existing:
         raise HTTPException(status_code=409, detail="Video này đã được theo dõi")
 
-    row = TrackedVideo(platform=payload.platform, video_id=video_id, label=payload.label, enabled=payload.enabled)
+    row = TrackedVideo(
+        platform=payload.platform, video_id=video_id, label=payload.label, enabled=payload.enabled, dataset=payload.dataset,
+    )
     session.add(row)
     session.commit()
     session.refresh(row)
@@ -251,18 +310,21 @@ def _resolve_channel_id(value: str) -> str:
 
 
 @app.get("/tracked-channels", response_model=list[TrackedChannelOut])
-def list_tracked_channels(session: Session = Depends(get_session)):
-    return session.execute(select(TrackedChannel).order_by(TrackedChannel.id)).scalars().all()
+def list_tracked_channels(dataset: str = "train", session: Session = Depends(get_session)):
+    return session.execute(select(TrackedChannel).where(TrackedChannel.dataset == _ds(dataset).name).order_by(TrackedChannel.id)).scalars().all()
 
 
 @app.post("/tracked-channels", response_model=TrackedChannelOut, status_code=201)
 def create_tracked_channel(payload: TrackedChannelIn, session: Session = Depends(get_session)):
     channel_id = _resolve_channel_id(payload.channel_id)
-    if session.execute(select(TrackedChannel).where(TrackedChannel.channel_id == channel_id)).first():
+    if session.execute(select(TrackedChannel).where(
+        TrackedChannel.channel_id == channel_id, TrackedChannel.dataset == payload.dataset,
+    )).first():
         raise HTTPException(status_code=409, detail="Kênh này đã được theo dõi")
 
     row = TrackedChannel(
         channel_id=channel_id, label=payload.label, max_videos=payload.max_videos, enabled=payload.enabled,
+        dataset=payload.dataset,
     )
     session.add(row)
     session.commit()
@@ -297,12 +359,13 @@ def delete_tracked_channel(tracked_channel_id: int, session: Session = Depends(g
 
 
 # ===== Lâm: xem video đã thu thập (thông tin + số liệu theo thời gian) =====
-_VIDEO_SORTS = {
-    "views": VideoStatSnapshot.view_count,
-    "likes": VideoStatSnapshot.like_count,
-    "comments": VideoStatSnapshot.comment_count,
-    "published": VideoMeta.published_at,
-}
+def _video_sorts(VideoMeta, VideoStatSnapshot) -> dict:
+    return {
+        "views": VideoStatSnapshot.view_count,
+        "likes": VideoStatSnapshot.like_count,
+        "comments": VideoStatSnapshot.comment_count,
+        "published": VideoMeta.published_at,
+    }
 
 
 def _video_out(meta: VideoMeta, snap: VideoStatSnapshot | None, collected: int) -> VideoOut:
@@ -323,9 +386,12 @@ def list_videos(
     page_size: int = Query(20, ge=1, le=100),
     q: str | None = None,
     sort: str = Query("views", pattern="^(views|likes|comments|published)$"),
+    dataset: str = "train",
     session: Session = Depends(get_session),
 ) -> VideoListResponse:
     """Video đã thu thập kèm số liệu của lần chụp gần nhất; q tìm theo tiêu đề hoặc tên kênh."""
+    ds = _ds(dataset)
+    RawPost, VideoMeta, VideoStatSnapshot = ds.RawPost, ds.VideoMeta, ds.VideoStat
     latest_snap_id = select(func.max(VideoStatSnapshot.id)).group_by(VideoStatSnapshot.platform, VideoStatSnapshot.video_id)
     collected = (
         select(RawPost.platform, RawPost.video_id, func.count().label("n"))
@@ -348,7 +414,7 @@ def list_videos(
 
     total = session.scalar(count_query) or 0
     rows = session.execute(
-        query.order_by(_VIDEO_SORTS[sort].desc().nulls_last(), VideoMeta.id.desc())
+        query.order_by(_video_sorts(VideoMeta, VideoStatSnapshot)[sort].desc().nulls_last(), VideoMeta.id.desc())
         .offset((page - 1) * page_size).limit(page_size)
     ).all()
     return VideoListResponse(
@@ -357,8 +423,10 @@ def list_videos(
 
 
 @app.get("/videos/{video_id}", response_model=VideoDetailOut)
-def get_video(video_id: str, session: Session = Depends(get_session)) -> VideoDetailOut:
+def get_video(video_id: str, dataset: str = "train", session: Session = Depends(get_session)) -> VideoDetailOut:
     """Chi tiết 1 video: mô tả, chuỗi số liệu theo thời gian, bình luận nhiều like nhất (chỉ clean_text)."""
+    ds = _ds(dataset)
+    RawPost, CleanPost, VideoMeta, VideoStatSnapshot = ds.RawPost, ds.CleanPost, ds.VideoMeta, ds.VideoStat
     meta = session.execute(select(VideoMeta).where(VideoMeta.video_id == video_id)).scalars().first()
     if meta is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy video")

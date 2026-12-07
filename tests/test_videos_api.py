@@ -92,3 +92,28 @@ def test_posts_an_bai_da_lam_sach(session):
     res = main.list_posts(page=1, page_size=20, platform=None, category=None, session=session)
     assert res.total == 1 and [p.post_id for p in res.items] == ["p2"]
     assert main.list_post_categories(session=session) == ["c1"]  # c2 chỉ còn bài đã làm sạch
+
+
+def test_hai_bo_du_lieu_tach_biet_o_api(session):
+    """T-53: /posts, /clean-posts, /videos đọc đúng bộ bảng theo tham số dataset."""
+    from storage.models import PredictCleanPost, PredictRawPost
+
+    session.add(RawPost(id=1, platform="youtube", post_id="t1", author_hash="h", content="train"))
+    session.add(PredictRawPost(id=1, platform="youtube", post_id="d1", author_hash="h", content="dự đoán 1"))
+    session.add(PredictRawPost(id=2, platform="youtube", post_id="d2", author_hash="h", content="dự đoán 2"))
+    session.add(PredictCleanPost(raw_post_id=2, clean_text="dự đoán 2", lang="vi", pipeline_version="clean-v2"))
+    session.commit()
+
+    train = main.list_posts(page=1, page_size=20, platform=None, category=None, dataset="train", session=session)
+    pred = main.list_posts(page=1, page_size=20, platform=None, category=None, dataset="predict", session=session)
+    assert [p.post_id for p in train.items] == ["t1"]
+    assert [p.post_id for p in pred.items] == ["d1"]  # d2 đã làm sạch nên ẩn
+
+    cleaned = main.list_clean_posts(page=1, page_size=20, dataset="predict", flag=None, session=session)
+    assert [c.clean_text for c in cleaned.items] == ["dự đoán 2"]
+    assert main.list_clean_posts(page=1, page_size=20, dataset="train", flag=None, session=session).total == 0
+    assert main.list_clean_posts(page=1, page_size=20, dataset="predict", flag="spam", session=session).total == 0
+
+    with pytest.raises(HTTPException) as exc:
+        main.list_posts(page=1, page_size=20, platform=None, category=None, dataset="khac", session=session)
+    assert exc.value.status_code == 400

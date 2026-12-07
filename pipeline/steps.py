@@ -16,16 +16,19 @@ from pipeline.runlog import pipeline_run
 from preprocessing.text import PIPELINE_VERSION, clean_text, extract_hashtags
 from security.crypto import encryption_enabled
 from security.detect import ALERT_PREFIX, detect, load_events
+from storage import datasets
 from storage.database import SessionLocal
-from storage.models import AnalysisResult, CleanPost, ModelRun, PipelineRun, RawPost, Topic, TopicDaily
+from storage.models import ModelRun, PipelineRun, Topic, TopicDaily
 
 logger = logging.getLogger(__name__)
 BATCH = 1000
 
 
-def step_collect(by: str = "cli") -> None:
-    """PL-01: chạy 1 lượt thu thập theo cấu hình trên giao diện (code thu thập của collector/)."""
+def step_collect(by: str = "cli", dataset: str = "train") -> None:
+    """PL-01: chạy 1 lượt thu thập theo cấu hình trên giao diện (code thu thập của collector/) cho bộ `dataset`."""
+    RawPost = datasets.get(dataset).RawPost
     with pipeline_run("collect", by) as run:
+        run.info["dataset"] = dataset
         if not settings.youtube_api_key and not settings.tiktok_client_key:
             run.status = "skipped"
             run.info["reason"] = "Chưa có YOUTUBE_API_KEY / TIKTOK_CLIENT_KEY trong .env"
@@ -33,16 +36,19 @@ def step_collect(by: str = "cli") -> None:
         from collector.scheduler import run_once
         with SessionLocal() as s:
             before = s.scalar(select(func.count()).select_from(RawPost)) or 0
-        run_once()
+        run_once(dataset)
         with SessionLocal() as s:
             after = s.scalar(select(func.count()).select_from(RawPost)) or 0
         run.records_out = after - before
         run.info["total_posts"] = after
 
 
-def step_clean(by: str = "cli") -> None:
-    """PL-02: làm sạch bài mới (chưa có trong clean_posts); đánh dấu ngôn ngữ, spam, trùng lặp."""
+def step_clean(by: str = "cli", dataset: str = "train") -> None:
+    """PL-02: làm sạch bài mới (chưa có trong clean_posts của bộ `dataset`); đánh dấu ngôn ngữ, spam, trùng lặp."""
+    ds = datasets.get(dataset)
+    RawPost, CleanPost = ds.RawPost, ds.CleanPost
     with pipeline_run("clean", by) as run, SessionLocal() as s:
+        run.info["dataset"] = dataset
         # bản làm sạch của phiên bản cũ bị bỏ để làm lại bằng PIPELINE_VERSION hiện tại (bài thô còn nguyên)
         stale = s.execute(delete(CleanPost).where(CleanPost.pipeline_version != PIPELINE_VERSION)).rowcount
         s.commit()
@@ -80,7 +86,7 @@ def step_clean(by: str = "cli") -> None:
         run.info["recleaned_old_version"] = stale
 
 
-def _usable(q):
+def _usable(q, CleanPost):
     return q.where(CleanPost.lang == "vi", CleanPost.is_spam.is_(False), CleanPost.is_duplicate.is_(False))
 
 
@@ -89,13 +95,17 @@ def _usable(q):
 SOURCES = {"real": "dữ liệu thu thập thật", "sim": "dữ liệu GIẢ LẬP (pipeline/simulate.py)"}
 
 
-def _only(q, source: str):
+def _only(q, source: str, RawPost):
     """Lọc câu truy vấn (đã có RawPost) theo nguồn dữ liệu."""
     return q.where(RawPost.platform == SIM_PLATFORM) if source == "sim" else q.where(RawPost.platform != SIM_PLATFORM)
 
 
-def _has_source(s, source: str) -> bool:
-    return s.scalar(_only(select(RawPost.id), source).limit(1)) is not None
+def _has_source(s, source: str, RawPost) -> bool:
+    return s.scalar(_only(select(RawPost.id), source, RawPost).limit(1)) is not None
+
+
+_P = datasets.PREDICT  # xu hướng, giám sát, dự đoán chỉ chạy trên bộ dữ liệu DỰ ĐOÁN (menu 2)
+RawPost, CleanPost, AnalysisResult = _P.RawPost, _P.CleanPost, _P.AnalysisResult  # dùng cho trends/monitor bên dưới
 
 
 def latest_trends_run(s, prefer: str = "real") -> PipelineRun | None:
@@ -111,11 +121,14 @@ def latest_trends_run(s, prefer: str = "real") -> PipelineRun | None:
     return None
 
 
-def step_predict(by: str = "cli") -> None:
-    """PL-07: gán nhãn quan điểm (BT-01) và cảm xúc (BT-03) bằng mô hình đang được chọn."""
+def step_predict(by: str = "cli", dataset: str = "predict") -> None:
+    """PL-07: gán nhãn quan điểm (BT-01) và cảm xúc (BT-03) bằng mô hình đang được chọn, cho bộ `dataset`."""
     from models.sentiment.predict import load_selected
 
+    ds = datasets.get(dataset)
+    CleanPost, AnalysisResult = ds.CleanPost, ds.AnalysisResult
     with pipeline_run("predict", by) as run:
+        run.info["dataset"] = dataset
         for task in ("sentiment", "emotion"):
             pred = load_selected(task)
             if pred is None:
@@ -128,7 +141,7 @@ def step_predict(by: str = "cli") -> None:
                         select(CleanPost.raw_post_id, CleanPost.clean_text)
                         .outerjoin(AnalysisResult, and_(AnalysisResult.raw_post_id == CleanPost.raw_post_id,
                                                         AnalysisResult.task == task, AnalysisResult.model_name == pred.name))
-                        .where(AnalysisResult.id.is_(None))
+                        .where(AnalysisResult.id.is_(None)), CleanPost
                     ).limit(512)).all()
                     if not rows:
                         break
@@ -149,7 +162,7 @@ def step_trends(by: str = "cli", days: int = 60) -> None:
     """PL-07: phát hiện chủ đề và phân loại xu hướng trên dữ liệu `days` ngày gần nhất.
     Mỗi nguồn (thật / giả lập) một lượt chạy riêng, ghi `source` trong pipeline_runs.message."""
     with SessionLocal() as s:
-        sources = [src for src in SOURCES if _has_source(s, src)] or ["real"]
+        sources = [src for src in SOURCES if _has_source(s, src, RawPost)] or ["real"]
     for source in sources:
         _trends_for(by, days, source)
 
@@ -163,15 +176,15 @@ def _trends_for(by: str, days: int, source: str) -> None:
         sent_model = _selected_model_name(s, "sentiment")
         when = func.coalesce(RawPost.posted_at, RawPost.collected_at)
         tag_rows = s.execute(_only(_usable(select(CleanPost.hashtags, when, RawPost.category).join(RawPost, RawPost.id == CleanPost.raw_post_id)
-                                           .where(when >= since, CleanPost.hashtags.is_not(None))), source)).all()
+                                           .where(when >= since, CleanPost.hashtags.is_not(None)), CleanPost), source, RawPost)).all()
         run.info["hashtags"] = hashtag_trends([(h.split(","), d.date(), c) for h, d, c in tag_rows])
         q = _only(_usable(
             select(CleanPost.clean_text, when, RawPost.category, AnalysisResult.sentiment_label)
             .join(RawPost, RawPost.id == CleanPost.raw_post_id)
             .outerjoin(AnalysisResult, and_(AnalysisResult.raw_post_id == CleanPost.raw_post_id,
                                             AnalysisResult.task == "sentiment", AnalysisResult.model_name == (sent_model or "")))
-            .where(when >= since)
-        ), source)
+            .where(when >= since), CleanPost
+        ), source, RawPost)
         posts = [{"text": t, "day": d.date(), "category": c, "sentiment": lab} for t, d, c, lab in s.execute(q)]
         run.records_in = len(posts)
         topics = analyze(posts)
@@ -203,10 +216,10 @@ def _health(s, source: str, now: datetime) -> tuple[dict, list[str]]:
     """Sức khỏe dữ liệu + trôi phân phối nhãn của MỘT nguồn (thật / giả lập)."""
     week = now - timedelta(days=7)
     info, alerts = {}, []
-    info["posts_24h"] = s.scalar(_only(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= now - timedelta(days=1)), source)) or 0
-    info["posts_7d"] = s.scalar(_only(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= week), source)) or 0
+    info["posts_24h"] = s.scalar(_only(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= now - timedelta(days=1)), source, RawPost)) or 0
+    info["posts_7d"] = s.scalar(_only(select(func.count()).select_from(RawPost).where(RawPost.collected_at >= week), source, RawPost)) or 0
     cleaned = s.execute(_only(select(CleanPost.lang, CleanPost.is_spam, CleanPost.is_duplicate)
-                              .join(RawPost, RawPost.id == CleanPost.raw_post_id).where(CleanPost.processed_at >= week), source)).all()
+                              .join(RawPost, RawPost.id == CleanPost.raw_post_id).where(CleanPost.processed_at >= week), source, RawPost)).all()
     if cleaned:
         info["spam_ratio_7d"] = round(sum(c.is_spam for c in cleaned) / len(cleaned), 4)
         info["non_vi_ratio_7d"] = round(sum(c.lang != "vi" for c in cleaned) / len(cleaned), 4)
@@ -218,7 +231,7 @@ def _health(s, source: str, now: datetime) -> tuple[dict, list[str]]:
             continue
         rows = s.execute(_only(select(AnalysisResult.sentiment_label, AnalysisResult.sentiment_score)
                                .join(RawPost, RawPost.id == AnalysisResult.raw_post_id)
-                               .where(AnalysisResult.task == task, AnalysisResult.model_name == name, AnalysisResult.analyzed_at >= week), source)).all()
+                               .where(AnalysisResult.task == task, AnalysisResult.model_name == name, AnalysisResult.analyzed_at >= week), source, RawPost)).all()
         if not rows:
             continue
         pred_dist = Counter(r[0] for r in rows)
@@ -248,7 +261,7 @@ def step_monitor(by: str = "cli") -> None:
         week = now - timedelta(days=7)
         info, alerts = _health(s, "real", now)
         info["source"] = "real"
-        if _has_source(s, "sim"):
+        if _has_source(s, "sim", RawPost):
             info["sim"] = _health(s, "sim", now)[0]
             info["sim"]["note"] = "Dữ liệu GIẢ LẬP (platform='sim'), không tính vào số liệu và cảnh báo ở trên; xóa: python -m pipeline simulate --purge"
         failed = s.scalar(select(func.count()).select_from(PipelineRun).where(PipelineRun.status == "failed", PipelineRun.started_at >= week)) or 0

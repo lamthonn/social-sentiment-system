@@ -7,6 +7,7 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Progress,
   Select,
   Space,
   Switch,
@@ -18,6 +19,8 @@ import {
 import { PlusOutlined } from '@ant-design/icons'
 import {
   api,
+  modelApi,
+  type Dataset,
   type SchedulerStatus,
   type SearchQuery,
   type SearchQueryInput,
@@ -33,28 +36,31 @@ function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback
 }
 
-function SchedulerPanel() {
+function SchedulerPanel({ dataset }: { dataset: Dataset }) {
   const [status, setStatus] = useState<SchedulerStatus | null>(null)
   const [toggling, setToggling] = useState(false)
+  const [target, setTarget] = useState<number | null>(null)
+  const [running, setRunning] = useState(false)
+  const isTrain = dataset === 'train'
 
   const load = () => {
     api.scheduler
-      .status()
-      .then(setStatus)
+      .status(dataset)
+      .then((s) => { setStatus(s); setTarget((t) => t ?? s.target_posts ?? null) })
       .catch(() => message.error('Không tải được trạng thái thu thập tự động'))
   }
 
   useEffect(() => {
     load()
-    const timer = setInterval(load, 30_000)
+    const timer = setInterval(load, 15_000)
     return () => clearInterval(timer)
-  }, [])
+  }, [dataset])
 
   const handleToggle = async (enabled: boolean) => {
     setToggling(true)
     try {
-      setStatus(await api.scheduler.toggle(enabled))
-      message.success(enabled ? 'Đã bật thu thập tự động' : 'Đã tắt thu thập tự động')
+      setStatus(await api.scheduler.toggle(enabled, dataset, isTrain && enabled && target ? target : undefined))
+      message.success(enabled ? 'Đã bật job thu thập' : 'Đã tắt job thu thập')
     } catch (err) {
       message.error(errorMessage(err, 'Cập nhật thất bại'))
     } finally {
@@ -62,31 +68,62 @@ function SchedulerPanel() {
     }
   }
 
+  const collectNow = async () => {
+    setRunning(true)
+    try {
+      await modelApi.runStep({ step: 'collect', dataset })
+      message.success('Đã bắt đầu thu thập, theo dõi ở Lịch sử chạy')
+      setTimeout(load, 5000)
+    } catch (err) {
+      message.error(errorMessage(err, 'Không chạy được'))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const total = status?.total_posts ?? 0
+  const goal = status?.target_posts ?? null
   return (
     <Card style={{ marginBottom: 32 }}>
-      <Space align="start" size="middle">
-        <Switch checked={status?.enabled ?? false} loading={toggling || !status} onChange={handleToggle} />
-        <div>
-          <Space>
-            <Text strong>Thu thập tự động</Text>
-            <Tag color={status?.enabled ? 'success' : 'default'}>{status?.enabled ? 'Đang bật' : 'Đang tắt'}</Tag>
-          </Space>
-          {status && (
-            <div>
-              <Text type="secondary">
-                Chu kỳ mỗi {status.poll_interval_minutes} phút
-                {status.enabled && status.next_run_at &&
-                  ` — lượt kế tiếp lúc ${new Date(status.next_run_at).toLocaleString('vi-VN')}`}
-              </Text>
-            </div>
-          )}
-        </div>
+      <Space direction="vertical" size={14} style={{ width: '100%' }}>
+        <Space align="start" size="middle" wrap>
+          <Switch checked={status?.enabled ?? false} loading={toggling || !status} onChange={handleToggle} />
+          <div>
+            <Space>
+              <Text strong>{isTrain ? 'Job thu thập dữ liệu train' : 'Thu thập liên tục để dự đoán'}</Text>
+              <Tag color={status?.enabled ? 'success' : 'default'}>{status?.enabled ? 'Đang chạy' : 'Đang tắt'}</Tag>
+            </Space>
+            {status && (
+              <div>
+                <Text type="secondary">
+                  Chu kỳ mỗi {status.poll_interval_minutes} phút
+                  {status.enabled && status.next_run_at &&
+                    ` — lượt kế tiếp lúc ${new Date(status.next_run_at).toLocaleString('vi-VN')}`}
+                </Text>
+              </div>
+            )}
+          </div>
+          <Button onClick={collectNow} loading={running}>Thu thập ngay</Button>
+        </Space>
+        {isTrain && (
+          <div>
+            <Space wrap>
+              <Text>Số bình luận mục tiêu:</Text>
+              <InputNumber min={1} step={500} value={target} placeholder="Không giới hạn" onChange={setTarget} style={{ width: 160 }} />
+              <Text type="secondary">Job tự tắt khi bộ dữ liệu train đạt mức này (áp dụng khi bật job). Bấm “Thu thập ngay” thì không bị giới hạn.</Text>
+            </Space>
+            <Progress percent={goal ? Math.min(100, Math.round((total / goal) * 100)) : 0} showInfo={!!goal}
+              format={() => `${total.toLocaleString('vi-VN')} / ${goal?.toLocaleString('vi-VN')}`} style={{ marginTop: 8 }} />
+            {!goal && <Text type="secondary">Đã có {total.toLocaleString('vi-VN')} bình luận. Chưa đặt mục tiêu nên job chạy tới khi bạn tắt.</Text>}
+          </div>
+        )}
+        {!isTrain && <Text type="secondary">Đã có {total.toLocaleString('vi-VN')} bình luận trong bộ dữ liệu dự đoán.</Text>}
       </Space>
     </Card>
   )
 }
 
-function SearchQueriesPanel() {
+function SearchQueriesPanel({ dataset }: { dataset: Dataset }) {
   const [data, setData] = useState<SearchQuery[]>([])
   const [loading, setLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -96,13 +133,13 @@ function SearchQueriesPanel() {
   const load = () => {
     setLoading(true)
     api.searchQueries
-      .list()
+      .list(dataset)
       .then(setData)
       .catch(() => message.error('Không tải được danh sách từ khóa'))
       .finally(() => setLoading(false))
   }
 
-  useEffect(load, [])
+  useEffect(load, [dataset])
 
   const openCreate = () => {
     setEditing(null)
@@ -120,9 +157,9 @@ function SearchQueriesPanel() {
     const values = await form.validateFields()
     try {
       if (editing) {
-        await api.searchQueries.update(editing.id, values)
+        await api.searchQueries.update(editing.id, { ...values, dataset })
       } else {
-        await api.searchQueries.create(values)
+        await api.searchQueries.create({ ...values, dataset })
       }
       setModalOpen(false)
       load()
@@ -143,7 +180,7 @@ function SearchQueriesPanel() {
   const handleToggleEnabled = async (row: SearchQuery, enabled: boolean) => {
     try {
       const { id: _id, created_at: _createdAt, ...rest } = row
-      await api.searchQueries.update(row.id, { ...rest, enabled })
+      await api.searchQueries.update(row.id, { ...rest, dataset, enabled })
       load()
     } catch {
       message.error('Cập nhật thất bại')
@@ -222,7 +259,7 @@ function SearchQueriesPanel() {
   )
 }
 
-function TrackedVideosPanel() {
+function TrackedVideosPanel({ dataset }: { dataset: Dataset }) {
   const [data, setData] = useState<TrackedVideo[]>([])
   const [loading, setLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -232,13 +269,13 @@ function TrackedVideosPanel() {
   const load = () => {
     setLoading(true)
     api.trackedVideos
-      .list()
+      .list(dataset)
       .then(setData)
       .catch(() => message.error('Không tải được danh sách video'))
       .finally(() => setLoading(false))
   }
 
-  useEffect(load, [])
+  useEffect(load, [dataset])
 
   const openCreate = () => {
     setEditing(null)
@@ -256,9 +293,9 @@ function TrackedVideosPanel() {
     const values = await form.validateFields()
     try {
       if (editing) {
-        await api.trackedVideos.update(editing.id, values)
+        await api.trackedVideos.update(editing.id, { ...values, dataset })
       } else {
-        await api.trackedVideos.create(values)
+        await api.trackedVideos.create({ ...values, dataset })
       }
       setModalOpen(false)
       load()
@@ -279,6 +316,7 @@ function TrackedVideosPanel() {
   const handleToggleEnabled = async (row: TrackedVideo, enabled: boolean) => {
     try {
       await api.trackedVideos.update(row.id, {
+        dataset,
         platform: row.platform,
         video_id: row.video_id,
         label: row.label,
@@ -362,7 +400,7 @@ function TrackedVideosPanel() {
   )
 }
 
-function TrackedChannelsPanel() {
+function TrackedChannelsPanel({ dataset }: { dataset: Dataset }) {
   const [data, setData] = useState<TrackedChannel[]>([])
   const [loading, setLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -372,13 +410,13 @@ function TrackedChannelsPanel() {
   const load = () => {
     setLoading(true)
     api.trackedChannels
-      .list()
+      .list(dataset)
       .then(setData)
       .catch(() => message.error('Không tải được danh sách kênh'))
       .finally(() => setLoading(false))
   }
 
-  useEffect(load, [])
+  useEffect(load, [dataset])
 
   const openCreate = () => {
     setEditing(null)
@@ -396,9 +434,9 @@ function TrackedChannelsPanel() {
     const values = await form.validateFields()
     try {
       if (editing) {
-        await api.trackedChannels.update(editing.id, values)
+        await api.trackedChannels.update(editing.id, { ...values, dataset })
       } else {
-        await api.trackedChannels.create(values)
+        await api.trackedChannels.create({ ...values, dataset })
       }
       setModalOpen(false)
       load()
@@ -419,6 +457,7 @@ function TrackedChannelsPanel() {
   const handleToggleEnabled = async (row: TrackedChannel, enabled: boolean) => {
     try {
       await api.trackedChannels.update(row.id, {
+        dataset,
         channel_id: row.channel_id,
         label: row.label,
         max_videos: row.max_videos,
@@ -494,31 +533,31 @@ function TrackedChannelsPanel() {
   )
 }
 
-export default function CollectorConfig() {
+export default function CollectorConfig({ dataset }: { dataset: Dataset }) {
   return (
     <div>
-      <SchedulerPanel />
+      <SchedulerPanel dataset={dataset} />
 
       <Title level={5}>Từ khóa tìm kiếm (YouTube)</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
         Tự động tìm video mới khớp từ khóa mỗi lượt chạy scheduler - chỉ tìm video đăng trong
         khoảng ngày cấu hình, chỉ hỗ trợ YouTube.
       </Text>
-      <SearchQueriesPanel />
+      <SearchQueriesPanel dataset={dataset} />
 
       <Title level={5} style={{ marginTop: 32 }}>Kênh theo dõi (YouTube)</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
         Mỗi lượt lấy bình luận của các video mới nhất của kênh. Rẻ hơn tìm từ khóa rất nhiều
         (khoảng 2 unit + 1 unit/video, so với 100 unit/từ khóa) nên phù hợp để theo dõi đều các nguồn tin.
       </Text>
-      <TrackedChannelsPanel />
+      <TrackedChannelsPanel dataset={dataset} />
 
       <Title level={5} style={{ marginTop: 32 }}>Video theo dõi cố định</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
         Theo dõi liên tục 1 video cụ thể (YouTube hoặc TikTok) - không giới hạn thời gian như
         tìm theo từ khóa, phù hợp khi đã biết chính xác video cần theo dõi lâu dài.
       </Text>
-      <TrackedVideosPanel />
+      <TrackedVideosPanel dataset={dataset} />
     </div>
   )
 }
