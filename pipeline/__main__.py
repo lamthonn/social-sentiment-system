@@ -32,6 +32,9 @@ def main() -> None:
     for name in ("collect", "clean", "predict", "trends", "monitor", "run"):
         p = sub.add_parser(name)
         p.add_argument("--by", default="cli", help="người/tiến trình kích hoạt (ghi vào pipeline_runs)")
+        if name in ("collect", "clean", "predict"):  # T-53: hai bộ dữ liệu; mặc định như trước T-53 (collect/clean = train)
+            p.add_argument("--dataset", choices=("train", "predict"), default="predict" if name == "predict" else "train",
+                           help="bộ dữ liệu: train (menu 1) hoặc predict (menu 2)")
     p = sub.add_parser("datasets")
     p.add_argument("--by", default="cli")
     p = sub.add_parser("train")
@@ -184,8 +187,14 @@ def main() -> None:
                 if cur is None or cur.selected_by == "auto":
                     run.info[f"selected_{task}"] = select_best(task, s)
     elif args.cmd == "run":
-        for fn in (steps.step_collect, steps.step_clean, steps.step_predict, steps.step_trends, steps.step_monitor):
-            fn(args.by)
+        # `run` = chuỗi của menu 2 (dữ liệu dự đoán): thu thập -> làm sạch -> dự đoán -> xu hướng -> giám sát
+        steps.step_collect(args.by, "predict")
+        steps.step_clean(args.by, "predict")
+        steps.step_predict(args.by, "predict")
+        steps.step_trends(args.by)
+        steps.step_monitor(args.by)
+    elif args.cmd in ("collect", "clean", "predict"):
+        getattr(steps, f"step_{args.cmd}")(args.by, args.dataset)
     else:
         getattr(steps, f"step_{args.cmd}")(args.by)
 

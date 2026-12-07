@@ -33,6 +33,14 @@ UPGRADES = [
     "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS like_count INTEGER",
     "ALTER TABLE raw_posts ADD COLUMN IF NOT EXISTS reply_count INTEGER",
     "CREATE INDEX IF NOT EXISTS ix_raw_posts_video_id ON raw_posts (video_id)",
+    # T-53: hai bộ bảng train/predict. Cấu hình thu thập có cột dataset (dữ liệu cũ = train);
+    # tracked_videos đổi ràng buộc duy nhất để cùng một video có thể nằm ở cả hai bộ.
+    "ALTER TABLE search_queries ADD COLUMN IF NOT EXISTS dataset VARCHAR(16) NOT NULL DEFAULT 'train'",
+    "ALTER TABLE tracked_videos ADD COLUMN IF NOT EXISTS dataset VARCHAR(16) NOT NULL DEFAULT 'train'",
+    "ALTER TABLE tracked_channels ADD COLUMN IF NOT EXISTS dataset VARCHAR(16) NOT NULL DEFAULT 'train'",
+    "ALTER TABLE tracked_videos DROP CONSTRAINT IF EXISTS uq_tracked_videos_platform_video_id",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tracked_videos_platform_video_dataset ON tracked_videos (platform, video_id, dataset)",
+    "ALTER TABLE scheduler_state ADD COLUMN IF NOT EXISTS target_posts INTEGER",
 ]
 
 

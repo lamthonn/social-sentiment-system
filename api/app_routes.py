@@ -21,7 +21,11 @@ from security.auth import (ROLES, audit, create_token, hash_password, login_bloc
 from security.detect import redact_for_role
 from security.import_check import MAX_BYTES
 from storage.database import SessionLocal
-from storage.models import AnalysisResult, AuditLog, CleanPost, ModelRun, ModelSelection, PipelineRun, RawPost, Topic, TopicDaily, User
+from storage import datasets
+from storage.models import AuditLog, ModelRun, ModelSelection, PipelineRun, Topic, TopicDaily, User
+
+# (Lâm, T-53) Tổng quan và "Dữ liệu đã phân tích" thuộc menu 2 nên đọc bộ bảng DỰ ĐOÁN (predict_*), không phải bộ train.
+RawPost, CleanPost, AnalysisResult = datasets.PREDICT.RawPost, datasets.PREDICT.CleanPost, datasets.PREDICT.AnalysisResult
 
 router = APIRouter()
 
@@ -406,14 +410,20 @@ class RunIn(BaseModel):
     epochs: int | None = None
     extra: str | None = None  # (Nam, T-34) "social" = ghép tập MXH vào train (--extra social)
     all: bool | None = None  # (Nam, T-34) assess --all
+    dataset: Literal["train", "predict"] | None = None  # (Lâm, T-53) bộ dữ liệu cho collect/clean/predict
 
 
 @router.get("/pipeline/runs")
-def pipeline_runs(request: Request, page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100), step: str | None = None):
+def pipeline_runs(request: Request, page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100), step: str | None = None,
+                  dataset: Literal["train", "predict"] | None = None):
     with SessionLocal() as s:
         q = select(PipelineRun)
         if step:
             q = q.where(PipelineRun.step.like(f"{step}%"))
+        if dataset == "predict":  # (Lâm, T-53) lượt chạy ghi dataset trong info; lượt cũ không có = bộ train
+            q = q.where(PipelineRun.message.like('%"dataset": "predict"%'))
+        elif dataset == "train":
+            q = q.where(PipelineRun.message.is_(None) | ~PipelineRun.message.like('%"dataset": "predict"%'))
         total = s.scalar(select(func.count()).select_from(q.subquery()))
         rows = s.scalars(q.order_by(PipelineRun.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
         role = _user(request).get("role")
@@ -435,6 +445,9 @@ def run_step(body: RunIn, request: Request):
         raise HTTPException(403, "Bước này chỉ quản trị được chạy")
     args = [sys.executable, "-m", "pipeline", body.step, "--by", user["username"]]
     key = body.step
+    if body.dataset and body.step in ("collect", "clean", "predict"):
+        args += ["--dataset", body.dataset]
+        key = f"{body.step}:{body.dataset}"  # hai bộ dữ liệu chạy song song được
     if body.step == "train":
         if body.task not in ("sentiment", "emotion") or body.model not in ("tfidf-lr", "tfidf-svm", "bilstm", "visobert", "phobert"):
             raise HTTPException(400, "Cần task (sentiment/emotion) và model (tfidf-lr/tfidf-svm/bilstm/visobert/phobert)")

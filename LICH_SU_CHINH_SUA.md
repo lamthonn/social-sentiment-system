@@ -15,6 +15,18 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-07 · Lâm (cùng Claude) · T-53: tách hệ thống thành 2 pipeline (menu 1 tạo model, menu 2 dự đoán), 2 bộ bảng dữ liệu
+- **Sửa gì:**
+  - Hai bộ bảng: bộ train giữ nguyên các bảng cũ (dữ liệu đang có thuộc bộ này), bộ predict là 5 bảng mới `predict_*` (`PredictRawPost`, `PredictCleanPost`, `PredictAnalysisResult`, `PredictVideoMeta`, `PredictVideoStatSnapshot`). `storage/datasets.py` chọn bộ; `search_queries`/`tracked_videos`/`tracked_channels` thêm cột `dataset`; `scheduler_state` thêm cột `target_posts` và dòng id=2.
+  - Collector: `run_once(dataset)`, hai job nền (train, predict), job train tự tắt khi đạt `target_posts`. Video thịnh hành chỉ chạy cho bộ predict.
+  - Pipeline: `collect`/`clean` nhận `--dataset` (mặc định train); `predict`, `trends`, `monitor` và `run` chạy trên bộ predict. `/pipeline/run` nhận `dataset`; `/pipeline/runs` lọc theo `dataset` (lượt cũ không ghi bộ dữ liệu được tính là train).
+  - API: `dataset` cho `/posts`, `/posts/categories`, `/videos`, `/scheduler`, cấu hình thu thập; endpoint mới `GET /clean-posts`. Tổng quan, Xu hướng và `/analysis/posts` đọc bộ predict.
+  - Sửa lỗi: `_ingest` chặn trùng ngay trong cùng một lô (SessionLocal không autoflush nên một bình luận xuất hiện hai lần trong lô làm cả lô bị `IntegrityError`).
+  - Frontend: menu chia hai nhóm (1 · Tạo model: Thu thập, Làm sạch, Training, Danh sách model; 2 · Dự đoán: Thu thập, Làm sạch, Dự đoán). Trang Pipeline cũ tách: thẻ huấn luyện sang mục Training, chuỗi 5 bước sang tab "Chạy dự đoán". Job thu thập có nút "Thu thập ngay", số bình luận mục tiêu và thanh tiến độ.
+  - Gán nhãn hiện tiêu đề video làm ngữ cảnh; tập vàng ghi thêm cột `video_title`.
+- **File chính:** `storage/datasets.py` (mới), `storage/models.py`, `storage/migrate.py`, `collector/scheduler.py`, `collector/pipeline.py`, `pipeline/steps.py`, `pipeline/__main__.py`, `api/main.py`, `api/app_routes.py`, `api/schemas.py`, `api/security_mw.py`, `pipeline/labeling.py`, `frontend/src/` (App, CollectPage, CleanPage, TrainPage, PredictPage, TrainCard, CleanedTable...), `tests/test_datasets.py`
+- **Ghi chú:** Nam: chạy `python -m storage.migrate` (tạo bảng `predict_*`, thêm cột). Tổng quan/Xu hướng sẽ trống tới khi bộ predict có dữ liệu (thu thập, làm sạch, chạy dự đoán ở menu 2). Mô hình chưa dùng ngữ cảnh video làm đầu vào (cần quyết định cách huấn luyện, xem TONG_QUAN 2.3). Đã sửa vài dòng trong file của Nam (`api/app_routes.py`: đổi sang bảng predict và thêm tham số `dataset`; `pipeline/labeling.py`: tiêu đề video; `api/security_mw.py`: một dòng cho `/clean-posts`).
+
 ## 2026-12-06 · Nam (cùng Claude) · Che API key bị lộ trong log; rà lỗi sau khi chạy trọn pipeline trên dữ liệu thật
 - **Sửa gì:**
   - **Lỗi bảo mật:** httpx ghi log INFO nguyên URL request, mà YouTube nhận khóa qua `?key=...`, nên `YOUTUBE_API_KEY` hiện ở console của `python -m pipeline`, `python -m collector` và log của API (bộ lập lịch chạy trong API). Đã kiểm tra: `data/logs/` và mọi cột văn bản trong CSDL không chứa khóa.

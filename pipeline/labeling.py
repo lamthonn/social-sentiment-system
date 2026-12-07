@@ -23,12 +23,12 @@ from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from pipeline import DATASETS_DIR, SIM_PLATFORM
 from security.import_check import check_csv, neutralize
 from storage.database import SessionLocal
-from storage.models import CleanPost, Label, LabelItem, RawPost, User
+from storage.models import CleanPost, Label, LabelItem, RawPost, User, VideoMeta
 
 LABEL_DIR = DATASETS_DIR / "labeling"
 GOLD_DIR = DATASETS_DIR / "social_real"
@@ -128,16 +128,19 @@ def next_item(s, task: str, user_id: int) -> dict:
     total = s.scalar(select(func.count(LabelItem.id)).where(*scope)) or 0
     done = s.scalar(select(func.count(Label.id)).join(LabelItem, LabelItem.id == Label.item_id)
                     .where(Label.user_id == user_id, LabelItem.task == task)) or 0
-    row = s.execute(select(LabelItem, CleanPost.clean_text, RawPost.category)
+    row = s.execute(select(LabelItem, CleanPost.clean_text, RawPost.category, VideoMeta.title)
                     .join(CleanPost, CleanPost.raw_post_id == LabelItem.raw_post_id)
                     .join(RawPost, RawPost.id == LabelItem.raw_post_id)
+                    .outerjoin(VideoMeta, and_(VideoMeta.platform == RawPost.platform, VideoMeta.video_id == RawPost.video_id))
                     .where(*scope, LabelItem.id.not_in(mine))
                     .order_by(LabelItem.assigned_to.is_not(None), LabelItem.id).limit(1)).first()
     progress = {"done": done, "total": total, "remaining": max(0, total - done)}
     if row is None:
         return {"item": None, "progress": progress, "labels": LABELS[task] + [SKIP]}
-    item, text, category = row
-    return {"item": {"id": item.id, "clean_text": text, "category": category, "shared": item.assigned_to is None},
+    item, text, category, video_title = row
+    # video_title (T-53): tiêu đề video chứa bình luận - ngữ cảnh giúp người gán hiểu bình luận ngắn như "hay quá"
+    return {"item": {"id": item.id, "clean_text": text, "category": category, "video_title": video_title or None,
+                     "shared": item.assigned_to is None},
             "progress": progress, "labels": LABELS[task] + [SKIP]}
 
 
@@ -341,8 +344,11 @@ def build_gold(s, out_dir: Path | None = None, install: bool = False, seed: int 
     if not merged:
         raise RuntimeError("Chưa có nhãn thống nhất nào - gán nhãn trước (trang Gán nhãn hoặc nhập CSV)")
     texts = dict(s.execute(select(CleanPost.raw_post_id, CleanPost.clean_text).where(CleanPost.raw_post_id.in_(list(merged)))).all())
+    titles = dict(s.execute(select(RawPost.id, VideoMeta.title).join(
+        VideoMeta, and_(VideoMeta.platform == RawPost.platform, VideoMeta.video_id == RawPost.video_id)
+    ).where(RawPost.id.in_(list(merged)))).all())  # T-53: tiêu đề video để thử mô hình có ngữ cảnh sau này
     df = pd.DataFrame([{"raw_post_id": pid, "text": texts[pid], "clean_text": texts[pid], "sentiment": m["sentiment"],
-                        "emotion": m["emotion"], "noise": "real", "split": _split_of(pid, m["modes"], seed)}
+                        "emotion": m["emotion"], "noise": "real", "video_title": titles.get(pid, ""), "split": _split_of(pid, m["modes"], seed)}
                        for pid, m in merged.items() if pid in texts])
     out_dir.mkdir(parents=True, exist_ok=True)
     digest, splits = hashlib.sha1(f"{PIPELINE_VERSION}|gold".encode()), {}

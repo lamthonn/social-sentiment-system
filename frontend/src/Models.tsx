@@ -16,7 +16,7 @@ export default function Models({ isAdmin }: { isAdmin: boolean }) {
   useEffect(() => { load() }, [])
 
   const afterChange = (code: string, task: string) => {
-    message.success(`Đã chuyển ${TASK_LABEL[task]} sang ${code}. Chạy bước Dự đoán (trang Pipeline) để gán nhãn lại bằng phiên bản này.`, 6)
+    message.success(`Đã chuyển ${TASK_LABEL[task]} sang ${code}. Chạy bước Dự đoán (menu Dự đoán › Chạy dự đoán) để gán nhãn lại bằng phiên bản này.`, 6)
     load()
   }
   const choose = async (r: { id: number; run_code: string; task: string }) => {

@@ -78,6 +78,9 @@ function Annotate({ task }: { task: LabelTask }) {
               {data.item.category && <Tag>{data.item.category}</Tag>}
               {data.item.shared && <Tag color="blue">Phần chung (đo độ đồng thuận)</Tag>}
             </Space>
+            {data.item.video_title && (
+              <Text type="secondary">Video: {data.item.video_title}</Text>
+            )}
             <Card style={{ background: '#fafafa' }}>
               <Paragraph style={{ fontSize: 17, marginBottom: 0, whiteSpace: 'pre-wrap' }}>{data.item.clean_text}</Paragraph>
             </Card>

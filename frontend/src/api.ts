@@ -55,6 +55,9 @@ const qs = (params: Record<string, string | number | boolean | undefined | null>
   return q.toString()
 }
 
+/** Bộ dữ liệu: train = menu 1 (tạo model), predict = menu 2 (dự đoán). Xem storage/datasets.py. */
+export type Dataset = 'train' | 'predict'
+
 export interface HealthResponse {
   status: string
 }
@@ -97,6 +100,7 @@ export interface SearchQuery {
   published_within_days: number
   enabled: boolean
   created_at: string
+  dataset?: Dataset
 }
 
 export type SearchQueryInput = Omit<SearchQuery, 'id' | 'created_at'>
@@ -108,6 +112,7 @@ export interface TrackedVideo {
   label: string | null
   enabled: boolean
   created_at: string
+  dataset?: Dataset
 }
 
 export type TrackedVideoInput = Omit<TrackedVideo, 'id' | 'created_at'>
@@ -120,6 +125,7 @@ export interface TrackedChannel {
   max_videos: number
   enabled: boolean
   created_at: string
+  dataset?: Dataset
 }
 
 export type TrackedChannelInput = Omit<TrackedChannel, 'id' | 'platform' | 'created_at'>
@@ -152,25 +158,42 @@ export interface VideoDetail {
   top_comments: { post_id: string; text: string | null; like_count: number | null; reply_count: number | null; is_reply: boolean }[]
 }
 
+export interface CleanPost {
+  id: number
+  platform: string
+  category: string | null
+  clean_text: string
+  lang: string
+  is_spam: boolean
+  is_duplicate: boolean
+  processed_at: string
+}
+export interface CleanPostList { items: CleanPost[]; total: number; page: number; page_size: number }
+
 export interface SchedulerStatus {
   enabled: boolean
   poll_interval_minutes: number
   next_run_at: string | null
+  dataset?: Dataset
+  target_posts?: number | null // số bình luận mục tiêu, job tự tắt khi đạt
+  total_posts?: number // số bình luận đang có trong bộ dữ liệu
 }
 
 export const api = {
   health: () => request<HealthResponse>('/health'),
   stats: () => request<StatsResponse>('/stats'),
-  posts: ({ page = 1, pageSize = 20, platform, category }: ListPostsParams = {}) => {
-    const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  posts: ({ page = 1, pageSize = 20, platform, category, dataset = 'train' }: ListPostsParams & { dataset?: Dataset } = {}) => {
+    const query = new URLSearchParams({ page: String(page), page_size: String(pageSize), dataset })
     if (platform) query.set('platform', platform)
     if (category) query.set('category', category)
     return request<PostListResponse>(`/posts?${query.toString()}`)
   },
-  postCategories: () => request<string[]>('/posts/categories'),
+  cleanPosts: (p: { page: number; pageSize: number; dataset: Dataset; flag?: string }) =>
+    request<CleanPostList>(`/clean-posts?${qs({ page: p.page, page_size: p.pageSize, dataset: p.dataset, flag: p.flag })}`),
+  postCategories: (dataset: Dataset = 'train') => request<string[]>(`/posts/categories?dataset=${dataset}`),
 
   searchQueries: {
-    list: () => request<SearchQuery[]>('/search-queries'),
+    list: (dataset: Dataset = 'train') => request<SearchQuery[]>(`/search-queries?dataset=${dataset}`),
     create: (payload: SearchQueryInput) =>
       request<SearchQuery>('/search-queries', { method: 'POST', body: JSON.stringify(payload) }),
     update: (id: number, payload: SearchQueryInput) =>
@@ -179,7 +202,7 @@ export const api = {
   },
 
   trackedVideos: {
-    list: () => request<TrackedVideo[]>('/tracked-videos'),
+    list: (dataset: Dataset = 'train') => request<TrackedVideo[]>(`/tracked-videos?dataset=${dataset}`),
     create: (payload: TrackedVideoInput) =>
       request<TrackedVideo>('/tracked-videos', { method: 'POST', body: JSON.stringify(payload) }),
     update: (id: number, payload: TrackedVideoInput) =>
@@ -188,7 +211,7 @@ export const api = {
   },
 
   trackedChannels: {
-    list: () => request<TrackedChannel[]>('/tracked-channels'),
+    list: (dataset: Dataset = 'train') => request<TrackedChannel[]>(`/tracked-channels?dataset=${dataset}`),
     create: (payload: TrackedChannelInput) =>
       request<TrackedChannel>('/tracked-channels', { method: 'POST', body: JSON.stringify(payload) }),
     update: (id: number, payload: TrackedChannelInput) =>
@@ -197,15 +220,16 @@ export const api = {
   },
 
   videos: {
-    list: (p: { page: number; pageSize: number; q?: string; sort: string }) =>
-      request<VideoList>(`/videos?${qs({ page: p.page, page_size: p.pageSize, q: p.q, sort: p.sort })}`),
-    detail: (videoId: string) => request<VideoDetail>(`/videos/${encodeURIComponent(videoId)}`),
+    list: (p: { page: number; pageSize: number; q?: string; sort: string; dataset?: Dataset }) =>
+      request<VideoList>(`/videos?${qs({ page: p.page, page_size: p.pageSize, q: p.q, sort: p.sort, dataset: p.dataset ?? 'train' })}`),
+    detail: (videoId: string, dataset: Dataset = 'train') => request<VideoDetail>(`/videos/${encodeURIComponent(videoId)}?dataset=${dataset}`),
   },
 
   scheduler: {
-    status: () => request<SchedulerStatus>('/scheduler'),
-    toggle: (enabled: boolean) =>
-      request<SchedulerStatus>('/scheduler/toggle', { method: 'POST', body: JSON.stringify({ enabled }) }),
+    status: (dataset: Dataset = 'train') => request<SchedulerStatus>(`/scheduler?dataset=${dataset}`),
+    // targetPosts: chỉ gửi khi muốn đổi số bình luận mục tiêu (bỏ qua = giữ nguyên)
+    toggle: (enabled: boolean, dataset: Dataset = 'train', targetPosts?: number) =>
+      request<SchedulerStatus>('/scheduler/toggle', { method: 'POST', body: JSON.stringify({ enabled, dataset, target_posts: targetPosts }) }),
   },
 
   // ===== webapp quản lý (api/app_routes.py) =====
@@ -220,7 +244,7 @@ export const api = {
   modelRuns: () => request<ModelRunInfo[]>('/models/runs'),
   experiments: () => request<ExperimentInfo[]>('/experiments'),
   selectModel: (id: number) => request<ModelRunInfo>(`/models/${id}/select`, { method: 'POST' }),
-  pipelineRuns: (page: number, step?: string) => request<PipelineRunsResponse>(`/pipeline/runs?${qs({ page, step })}`),
+  pipelineRuns: (page: number, step?: string, dataset?: Dataset) => request<PipelineRunsResponse>(`/pipeline/runs?${qs({ page, step, dataset })}`),
   runStep: (body: { step: string; task?: string; model?: string; epochs?: number }) =>
     request<{ started: string }>('/pipeline/run', { method: 'POST', body: JSON.stringify(body) }),
   users: {
@@ -299,7 +323,7 @@ export interface ModelSelectionInfo {
   mode: 'auto' | 'manual'; by: string; reason: string | null; created_at: string
   model_name: string | null; f1_social: number | null; still_valid: boolean
 }
-export interface RunStepBody { step: string; task?: string; model?: string; epochs?: number; extra?: 'social'; all?: boolean }
+export interface RunStepBody { step: string; task?: string; model?: string; epochs?: number; extra?: 'social'; all?: boolean; dataset?: Dataset }
 export const modelApi = {
   autoSelect: (task: string) => request<ModelRunInfo>('/models/auto', { method: 'POST', body: JSON.stringify({ task }) }),
   selections: (task?: string) => request<ModelSelectionInfo[]>(`/models/selections?${qs({ task })}`),
@@ -317,7 +341,7 @@ export const dashboardApi = {
 // (Nam, T-16) gán nhãn: hàng đợi, gán độc lập, độ đồng thuận, nhập CSV, tập vàng
 export type LabelTask = 'sentiment' | 'emotion'
 export interface LabelNext {
-  item: { id: number; clean_text: string; category: string | null; shared: boolean } | null
+  item: { id: number; clean_text: string; category: string | null; video_title?: string | null; shared: boolean } | null
   progress: { done: number; total: number; remaining: number }
   labels: string[]
 }

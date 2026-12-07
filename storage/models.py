@@ -190,13 +190,14 @@ class SearchQuery(Base):
     published_within_days: Mapped[int] = mapped_column(Integer, default=7)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    dataset: Mapped[str] = mapped_column(String(16), default="train", index=True)  # T-53: "train" | "predict"
 
 
 class TrackedVideo(Base):
     """Video ID cố định cần theo dõi liên tục (thay cho YOUTUBE_VIDEO_IDS/TIKTOK_VIDEO_IDS trong .env)."""
     __tablename__ = "tracked_videos"
     __table_args__ = (
-        UniqueConstraint("platform", "video_id", name="uq_tracked_videos_platform_video_id"),
+        UniqueConstraint("platform", "video_id", "dataset", name="uq_tracked_videos_platform_video_dataset"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -204,6 +205,7 @@ class TrackedVideo(Base):
     video_id: Mapped[str] = mapped_column(String(128))
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)  # ghi chú tùy chọn (VD tên video)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    dataset: Mapped[str] = mapped_column(String(16), default="train", index=True)  # T-53
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -215,6 +217,9 @@ class SchedulerState(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    # T-53: id=1 là job thu thập dữ liệu train, id=2 là job dữ liệu dự đoán. target_posts: số bình luận mục tiêu,
+    # job train tự tắt khi bộ train đạt mức này (NULL = không giới hạn).
+    target_posts: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ModelSelection(Base):
@@ -243,6 +248,7 @@ class TrackedChannel(Base):
     max_videos: Mapped[int] = mapped_column(Integer, default=10)  # số video mới nhất lấy mỗi lượt
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    dataset: Mapped[str] = mapped_column(String(16), default="train", index=True)  # T-53
 
 
 class VideoMeta(Base):
@@ -315,3 +321,85 @@ class Label(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
+
+
+# ===== T-53: bộ bảng dữ liệu DỰ ĐOÁN (menu 2). Bộ bảng cũ (raw_posts, clean_posts, video_meta, ...) là bộ TRAIN. =====
+# Cùng cấu trúc với bộ train để dùng chung code thu thập/làm sạch; chọn bộ nào qua storage/datasets.py.
+
+class PredictRawPost(Base):
+    """Bình luận thu thập để DỰ ĐOÁN cảm xúc/xu hướng (cấu trúc như RawPost)."""
+    __tablename__ = "predict_raw_posts"
+    __table_args__ = (UniqueConstraint("platform", "post_id", name="uq_predict_raw_posts_platform_post_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    platform: Mapped[str] = mapped_column(String(50), index=True)
+    post_id: Mapped[str] = mapped_column(String(128), index=True)
+    author_hash: Mapped[str] = mapped_column(String(64), index=True)
+    content: Mapped[str] = mapped_column(EncryptedText)
+    category: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    video_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    parent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    like_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reply_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class PredictCleanPost(Base):
+    __tablename__ = "predict_clean_posts"
+
+    raw_post_id: Mapped[int] = mapped_column(ForeignKey("predict_raw_posts.id"), primary_key=True)
+    clean_text: Mapped[str] = mapped_column(Text)
+    lang: Mapped[str] = mapped_column(String(8), index=True)
+    is_spam: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
+    pii_masked: Mapped[int] = mapped_column(Integer, default=0)
+    hashtags: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pipeline_version: Mapped[str] = mapped_column(String(16))
+    processed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PredictAnalysisResult(Base):
+    __tablename__ = "predict_analysis_results"
+    __table_args__ = (
+        UniqueConstraint("raw_post_id", "task", "model_name", name="uq_predict_analysis_post_task_model"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    raw_post_id: Mapped[int] = mapped_column(ForeignKey("predict_raw_posts.id"), index=True)
+    task: Mapped[str] = mapped_column(String(32), default="sentiment", index=True)
+    sentiment_label: Mapped[str] = mapped_column(String(32))
+    sentiment_score: Mapped[float] = mapped_column(Float)
+    model_name: Mapped[str] = mapped_column(String(64))
+    analyzed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PredictVideoMeta(Base):
+    __tablename__ = "predict_video_meta"
+    __table_args__ = (UniqueConstraint("platform", "video_id", name="uq_predict_video_meta_platform_video"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    platform: Mapped[str] = mapped_column(String(50), default="youtube")
+    video_id: Mapped[str] = mapped_column(String(128), index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    channel_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    channel_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    category_id: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    tags: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PredictVideoStatSnapshot(Base):
+    __tablename__ = "predict_video_stats_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    platform: Mapped[str] = mapped_column(String(50), default="youtube")
+    video_id: Mapped[str] = mapped_column(String(128), index=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    view_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    like_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comment_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from config.settings import settings
 from security.anonymize import hash_identifier
 from storage.database import SessionLocal
-from storage.models import RawPost, VideoMeta, VideoStatSnapshot
+from storage import datasets
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +91,15 @@ def _ingest(
     Bình luận đã có thì không thêm lại, nhưng cập nhật like_count/reply_count (và video_id nếu
     bản cũ chưa có) khi số liệu mới khác. Trả về số bản ghi MỚI.
     """
+    ds = datasets.current()
+    RawPost = ds.RawPost
     inserted = 0
+    pending: set[str] = set()  # SessionLocal không autoflush: chặn trùng ngay trong cùng một lô (T-53)
     with SessionLocal() as session:
         for raw_item in items:
             parsed = parse_fn(raw_item)
+            if parsed["post_id"] in pending:
+                continue
             context = {
                 "video_id": parsed.get("video_id") or video_id,
                 "like_count": parsed.get("like_count"),
@@ -128,6 +133,7 @@ def _ingest(
                     **context,
                 )
             )
+            pending.add(parsed["post_id"])
             inserted += 1
 
         session.commit()
@@ -139,6 +145,7 @@ def _known_reply_counts(platform: str, post_ids: list[str]) -> dict[str, int | N
     """{post_id: reply_count đã lưu} cho các bình luận đã có trong DB (bình luận mới không có trong dict)."""
     if not post_ids:
         return {}
+    RawPost = datasets.current().RawPost
     with SessionLocal() as session:
         rows = session.execute(
             select(RawPost.post_id, RawPost.reply_count).where(
@@ -226,6 +233,8 @@ def _parse_video(item: dict) -> dict:
 
 def _save_video_items(items: list[dict]) -> None:
     """Cập nhật video_meta (mỗi video 1 dòng) và thêm 1 snapshot số liệu cho mỗi video."""
+    ds = datasets.current()
+    VideoMeta, VideoStatSnapshot = ds.VideoMeta, ds.VideoStat
     now = datetime.utcnow()
     with SessionLocal() as session:
         for item in items:

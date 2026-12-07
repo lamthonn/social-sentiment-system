@@ -226,6 +226,8 @@ Bảng cấu hình thu thập (`search_queries`, `tracked_videos`, `tracked_chan
 
 Thay đổi cấu trúc bảng đã có phải thêm câu SQL chạy lại được vào `storage/migrate.py` (`UPGRADES`), vì `init_db()` chỉ tạo bảng còn thiếu.
 
+**Hai bộ bảng dữ liệu (T-53).** Hệ thống có hai bộ bảng cùng cấu trúc: bộ **train** (menu 1: `raw_posts`, `clean_posts`, `video_meta`, `video_stats_snapshots`, `analysis_results`; dữ liệu thu trước T-53 nằm ở đây) và bộ **predict** (menu 2: các bảng cùng tên có tiền tố `predict_`). Code chọn bộ qua `storage/datasets.py` (`get(tên)`, `use(tên)`). Cấu hình thu thập (`search_queries`, `tracked_videos`, `tracked_channels`) có cột `dataset`; `scheduler_state` có hai dòng (id 1 = train, id 2 = predict) và cột `target_posts` (số bình luận mục tiêu, job train tự tắt khi bộ train đạt mức này). Gán nhãn, huấn luyện và tập vàng chỉ dùng bộ train. Dự đoán, xu hướng, giám sát, Tổng quan và "Bài đã phân tích" chỉ dùng bộ predict. Chưa có "dự đoán chưa chắc chắn → gửi sang gán nhãn" giữa hai bộ và chưa có cảm xúc theo từng video (đề xuất, chưa làm). Mô hình chưa dùng tiêu đề video làm đầu vào: tập UIT không có tiêu đề, chỉ tập vàng từ bình luận thu thập mới có (cột `video_title` đã được ghi vào tập vàng để thử sau).
+
 ### 2.4. Phân tích
 
 **Cảm xúc.** Hai bài toán: quan điểm 3 lớp (UIT-VSFC) và cảm xúc 7 nhãn (UIT-VSMEC). Các mô hình so sánh: TF-IDF + Logistic Regression, TF-IDF + SVM, BiLSTM, PhoBERT-base-v2, ViSoBERT, và LLM cục bộ (Qwen2.5-1.5B) zero/few-shot. Độ đo chính là **F1-macro** vì dữ liệu lệch lớp. Mô hình dùng để gán nhãn dữ liệu mới được chọn theo F1-macro trên tập MXH chung, sau cổng kiểm định (mục 1.4), trừ khi quản trị ghim tay.
@@ -327,8 +329,9 @@ Lỗi hay gặp: cổng 5432 bị chiếm (đặt `POSTGRES_PORT=5433`), `make` 
 ```bash
 python -m pipeline datasets                 # tải + làm sạch UIT-VSFC, UIT-VSMEC vào data/datasets/
 python -m pipeline train --task sentiment|emotion --model tfidf-lr|tfidf-svm|bilstm|visobert|phobert [--epochs 4]
-python -m pipeline collect|clean|predict|trends|monitor     # từng bước
-python -m pipeline run                      # cả 5 bước
+python -m pipeline collect|clean [--dataset train|predict]  # thu thập / làm sạch một bộ dữ liệu (mặc định train)
+python -m pipeline predict|trends|monitor                   # dự đoán / xu hướng / giám sát (bộ predict)
+python -m pipeline run                      # chuỗi menu 2 trên bộ predict: 5 bước
 python -m pipeline select --task sentiment --run-code <mã>  # chọn tay một mô hình (phải qua cổng kiểm định, hoặc --force)
 python -m pipeline select --task sentiment --auto           # bỏ ghim, về chọn tự động
 python -m pipeline train ... --extra social                 # huấn luyện UIT + dữ liệu MXH (thích nghi miền)
@@ -351,16 +354,18 @@ Mỗi bước ghi một dòng vào `pipeline_runs`; mỗi lần huấn luyện g
 
 Quy trình thường dùng: thêm nguồn thu thập → bật thu thập tự động → chạy pipeline → xem Tổng quan và Xu hướng.
 
-| Màn hình | Nội dung | Ai dùng |
-|---|---|---|
-| Tổng quan | Phân bố cảm xúc, số bài theo ngày, theo chủ đề, cảnh báo giám sát | Mọi vai trò |
-| Xu hướng | Chủ đề, từ khóa, nhãn xu hướng và chiều cảm xúc | Mọi vai trò |
-| Dữ liệu đã phân tích | Bình luận đã che PII kèm nhãn; lọc theo chủ đề, quan điểm, cảm xúc, nền tảng, từ khóa | Phân tích viên trở lên |
-| Thu thập | Nút bật/tắt thu thập tự động; từ khóa, kênh, video theo dõi; tab Video (thông tin video, lượt xem, like theo thời gian, bình luận nhiều like); dữ liệu thô (chỉ quản trị) | Phân tích viên trở lên |
-| Mô hình | Kết quả các lần huấn luyện, chọn mô hình, các thực nghiệm bổ sung | Xem: mọi vai trò; chọn và huấn luyện: quản trị |
-| Pipeline | Chạy từng bước, lịch sử các lượt chạy | Phân tích viên trở lên |
-| Gán nhãn | Gán độc lập, sửa nhãn của mình, tiến độ và kappa; quản trị: tạo đợt, nhập CSV, dựng tập vàng | Phân tích viên trở lên (quản lý: quản trị) |
-| Người dùng và nhật ký | Tài khoản, nhật ký truy cập | Quản trị |
+Giao diện chia hai menu cha, mỗi menu một pipeline và một bộ dữ liệu riêng (xem 2.3):
+
+| Menu | Mục con | Nội dung | Ai dùng |
+|---|---|---|---|
+| 1 · Tạo model | Thu thập | Job thu thập dữ liệu train, có nút tắt và số bình luận mục tiêu (đạt thì job tự tắt); nút "Thu thập ngay"; từ khóa, kênh, video theo dõi; tab Video; dữ liệu thô chưa làm sạch (chỉ quản trị) | Phân tích viên trở lên |
+| | Làm sạch | Nút "Làm sạch dữ liệu" (liệt kê các bước, chạy bước clean), kết quả lượt gần nhất, danh sách bài đã làm sạch kèm cờ spam/trùng/ngôn ngữ | Phân tích viên trở lên |
+| | Training | Tab Gán nhãn (độc lập, sửa nhãn của mình, tiến độ, kappa; quản trị: tạo đợt, nhập CSV, dựng tập vàng; có hiện tiêu đề video làm ngữ cảnh); tab Huấn luyện (chỉ quản trị) | Gán nhãn: phân tích viên trở lên |
+| | Danh sách model | Các lần huấn luyện, train lúc nào, mô hình đang dùng, chọn mô hình, thực nghiệm bổ sung | Xem: mọi vai trò; chọn: quản trị |
+| 2 · Dự đoán | Thu thập | Như trên nhưng thu liên tục, vào bộ dữ liệu dự đoán | Phân tích viên trở lên |
+| | Làm sạch | Như trên, trên bộ dữ liệu dự đoán | Phân tích viên trở lên |
+| | Dự đoán | Tổng quan cảm xúc, Xu hướng, Bài đã phân tích (đã che PII), Chạy dự đoán (chuỗi 5 bước) | Tổng quan và Xu hướng: mọi vai trò; còn lại: phân tích viên trở lên |
+| | Người dùng và nhật ký | Tài khoản, nhật ký truy cập | Quản trị |
 
 Giao diện lưu JWT trong `sessionStorage`; mã 401 phát sự kiện `sss-logout`. Vite chuyển `/api/*` sang `localhost:8000`. Kiểu dữ liệu phản hồi được khai báo tay trong `frontend/src/api.ts`.
 
