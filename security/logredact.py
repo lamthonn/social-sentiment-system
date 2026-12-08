@@ -21,7 +21,8 @@ _NAMES = r"(key|api_?key|access_token|refresh_token|client_secret|client_key|pas
 _PARAM_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])" + _NAMES + r"(=|%3D)([^&\s'\",}]+)")
 _JSON_RE = re.compile(r"(?i)([\"'])" + _NAMES + r"\1(\s*:\s*)([\"'])([^\"']+)\4")
 _SECRET_FIELDS = ("youtube_api_key", "tiktok_client_key", "tiktok_client_secret", "jwt_secret",
-                  "data_encryption_key", "anonymization_salt", "postgres_password")
+                  "data_encryption_key", "anonymization_salt", "postgres_password",
+                  "threads_access_token", "model_signing_key")
 _MIN_LEN = 8  # giá trị ngắn hơn dễ trùng chữ thường -> không che theo giá trị (vẫn che theo tên tham số)
 
 _secrets: list[str] = []

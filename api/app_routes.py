@@ -365,6 +365,57 @@ def auto_select(body: AutoSelectIn):
         return _run_out(_selected(s, body.task))
 
 
+@router.post("/models/import", status_code=202)
+async def import_model(request: Request, select_after: bool = False):
+    """(Nam, T-56) Tải lên gói mô hình đã ký (.sssmodel, tạo bằng `python -m models.sentiment.bundle export`).
+    Thân request là nội dung file (application/octet-stream), không dùng multipart. Chữ ký HMAC được kiểm ngay;
+    phần nhập (giải nén, kiểm định, nạp thử - có thể vài phút trên CPU) chạy nền, theo dõi ở /pipeline/runs?step=model-import."""
+    import uuid
+
+    from models.sentiment.bundle import MAX_TOTAL_BYTES, BundleError, read_verified
+    user = _user(request)
+    declared = int(request.headers.get("content-length") or 0)
+    if declared > MAX_TOTAL_BYTES:
+        raise HTTPException(413, "Gói quá lớn")
+    incoming = DATA_DIR / "models" / ".incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    path = incoming / f"{uuid.uuid4().hex}.sssmodel"
+    size = 0
+    try:
+        with path.open("wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_TOTAL_BYTES:
+                    raise HTTPException(413, "Gói quá lớn")
+                f.write(chunk)
+        if size == 0:
+            raise HTTPException(400, "Chưa có nội dung file")
+        try:
+            meta = read_verified(path)  # chữ ký + cấu trúc; sai thì không bao giờ giải nén
+        except BundleError as e:
+            raise HTTPException(400, str(e)) from e
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    args = [sys.executable, "-m", "models.sentiment.bundle", "import", str(path), "--by", user["username"], "--delete-after"]
+    if select_after:
+        args.append("--select")
+    with _lock:
+        p = _procs.get("train")  # dùng chung khóa với huấn luyện/assess: không nhập khi đang chấm mô hình
+        if p and p.poll() is None:
+            path.unlink(missing_ok=True)
+            raise HTTPException(409, "Đang huấn luyện/chấm mô hình - thử lại sau")
+        logs = DATA_DIR / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        log = open(logs / f"{datetime.now():%Y%m%d-%H%M%S}-model-import.log", "w", encoding="utf-8")  # noqa: SIM115
+        _procs["train"] = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                           env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"})
+    audit(user["username"], "model-import", f"{size} byte: {', '.join(r['run_code'] for r in meta['runs'])}",
+          request.client.host if request.client else None)
+    return {"started": True, "runs": [r["run_code"] for r in meta["runs"]], "bytes": size,
+            "source_versions": meta.get("versions")}
+
+
 @router.get("/models/selections")
 def model_selections(task: str | None = None, limit: int = Query(50, ge=1, le=200)):
     """(Nam, T-34) Lịch sử đổi mô hình đang dùng (mới nhất trước)."""
