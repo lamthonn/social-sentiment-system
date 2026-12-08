@@ -15,3 +15,5 @@ data/experiments/cache
 notebooks
 docs
 *.docx
+data/exports
+*.sssmodel

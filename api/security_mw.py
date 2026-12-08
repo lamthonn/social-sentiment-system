@@ -35,6 +35,7 @@ RULES: list[tuple[str, re.Pattern, str | None]] = [(m, re.compile(p), r) for m, 
     ("GET", r"^/labeling/(next|history|stats)$", "analyst"),  # (Nam, T-16) gán nhãn
     ("POST", r"^/labeling/items/\d+/label$", "analyst"),
     ("POST", r"^/labeling/(batches|import|gold)$", "admin"),
+    ("POST", r"^/models/import$", "admin"),  # (Nam, T-56) tải lên gói mô hình đã ký
 ]]
 # xem dữ liệu chi tiết cũng được ghi nhật ký (lưu vết truy cập dữ liệu)
 AUDITED_GET = re.compile(r"^/(posts|analysis/posts|audit|users)")

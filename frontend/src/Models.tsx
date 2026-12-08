@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Collapse, Descriptions, Popconfirm, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import { api, modelApi, type ExperimentInfo, type ModelRunInfo, type ModelSelectionInfo } from './api'
 import { TASK_LABEL, fmtTime, pct } from './ui'
+import ModelImport from './ModelImport'
 
 const { Text, Paragraph } = Typography
 
@@ -68,7 +69,8 @@ export default function Models({ isAdmin }: { isAdmin: boolean }) {
               columns={[
                 { title: 'Mô hình', dataIndex: 'model_name', render: (v, r) => (
                   <Space direction="vertical" size={0}>
-                    <Space>{v}{r.selected && <Tag color="green">đang dùng</Tag>}</Space>
+                    <Space>{v}{r.selected && <Tag color="green">đang dùng</Tag>}
+                      {r.params?.imported ? <Tag color="purple" title={`Nhập lúc ${String((r.params.imported as { at?: string }).at ?? '')}`}>nhập từ máy khác</Tag> : null}</Space>
                     <Text type="secondary" style={{ fontSize: 12 }}>{r.run_code}</Text>
                   </Space>) },
                 { title: 'Phiên bản', dataIndex: 'version', align: 'center', render: (v: number | null) => (v == null ? '-' : <Tag>v{v}</Tag>) },
@@ -93,6 +95,7 @@ export default function Models({ isAdmin }: { isAdmin: boolean }) {
           </Card>
         )
       })}
+      {isAdmin && <ModelImport onDone={load} />}
       {history.length > 0 && <SelectionHistory items={history} runs={runs} isAdmin={isAdmin} onRevert={choose} />}
       <Experiments />
     </Space>

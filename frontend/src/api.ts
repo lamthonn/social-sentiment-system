@@ -371,3 +371,29 @@ export const labelingApi = {
     request<LabelImportReport>('/labeling/import', { method: 'POST', body: JSON.stringify(body) }),
   gold: (install: boolean) => request<GoldResult>('/labeling/gold', { method: 'POST', body: JSON.stringify({ install }) }),
 }
+
+// ===== (Nam, T-56) Đẩy mô hình đã huấn luyện ở máy khác lên server (gói .sssmodel đã ký) =====
+export interface ModelImportStarted { started: boolean; runs: string[]; bytes: number; source_versions: Record<string, string> | null }
+export const modelImportApi = {
+  /** Gửi nguyên file làm thân request (application/octet-stream) - XHR để có tiến độ tải lên. */
+  upload: (file: File, selectAfter: boolean, onProgress: (pct: number) => void) =>
+    new Promise<ModelImportStarted>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', `${BASE_URL}/models/import?${qs({ select_after: selectAfter })}`)
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+      if (auth.token) xhr.setRequestHeader('Authorization', `Bearer ${auth.token}`)
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)) }
+      xhr.onload = () => {
+        let body: { detail?: unknown } & Partial<ModelImportStarted> = {}
+        try { body = JSON.parse(xhr.responseText) } catch { /* không phải JSON (VD nginx 413) */ }
+        if (xhr.status >= 200 && xhr.status < 300) return resolve(body as ModelImportStarted)
+        if (xhr.status === 401) { auth.set(null); window.dispatchEvent(new Event('sss-logout')) }
+        const detail = typeof body.detail === 'string' ? body.detail : xhr.status === 413 ? 'Gói quá lớn so với giới hạn của máy chủ' : ''
+        reject(new ApiError(xhr.status, detail || `Tải lên thất bại (${xhr.status})`))
+      }
+      xhr.onerror = () => reject(new ApiError(0, 'Mất kết nối khi tải lên'))
+      xhr.send(file)
+    }),
+  /** Lượt nhập gần nhất (bước model-import trong pipeline_runs). */
+  lastRun: () => request<PipelineRunsResponse>(`/pipeline/runs?${qs({ page: 1, step: 'model-import' })}`),
+}

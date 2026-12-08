@@ -15,6 +15,51 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-07 · Nam (cùng Claude) · T-56: đẩy mô hình đã huấn luyện ở máy khác lên server (SSH hoặc webapp)
+- **Sửa gì:**
+  - `models/sentiment/bundle.py` (đề xuất, chưa có trong thuyết minh): `export` / `verify` / `import`.
+    - Gói `.sssmodel` (zip) chứa artifact, bản ghi `model_runs`, SHA-256 từng file và phiên bản thư viện, được ký HMAC-SHA256 bằng `MODEL_SIGNING_KEY`.
+    - Ensemble tự kéo theo các thành viên.
+  - **Bảo mật** (vì `model.joblib` là pickle):
+    - Kiểm chữ ký trước khi giải nén, chỉ nhận tên và loại file đã biết, giới hạn dung lượng, kiểm SHA-256 từng file và mã băm artifact gốc.
+    - Sau đó niêm phong lại, chạy cổng kiểm định trên máy nhập và nạp thử 1 câu.
+    - Lỗi ở bất kỳ bước nào thì gỡ hết thư mục và bản ghi.
+    - Nhập lại gói đã có (cùng mã băm) thì bỏ qua. Trùng tên nhưng khác nội dung thì từ chối, không ghi đè.
+  - **Webapp:**
+    - `POST /models/import` (chỉ admin, thêm dòng ở `RULES`). Thân request là luồng byte, tối đa 4 GB, không cần `python-multipart`. Chữ ký kiểm ngay, sai thì trả 400.
+    - Phần nhập chạy nền và ghi `pipeline_runs` (step `model-import`).
+    - Trang Mô hình có thẻ "Đẩy mô hình từ máy khác lên" (`frontend/src/ModelImport.tsx`) với thanh tiến độ, và tag "nhập từ máy khác".
+  - Sau khi nhập, mô hình được chọn tự động theo QD-12 như khi huấn luyện xong, hoặc chọn luôn nếu dùng `--select`.
+- **Đã thử** bằng đúng image `api` của server (Python 3.12, torch CPU), với Postgres và volume trống:
+  - Nhập gói ViSoBERT 373 MB và gói ensemble cảm xúc 520 MB (3 lần huấn luyện) xuất từ máy Nam (Python 3.14, CUDA). Nạp và dự đoán được, qua kiểm định, tự chọn đúng.
+  - Tải lên qua API: analyst bị 403, gói sửa 1 byte bị 400, gói không phải zip bị 400, gói hợp lệ được nhập nền.
+  - File model hỏng trong gói đã ký bị từ chối, không để lại gì.
+  - 101 test đạt, frontend build đạt, `nginx -t` đạt.
+- **File chính:** `models/sentiment/bundle.py`, `models/sentiment/test_bundle.py`, `api/app_routes.py`, `frontend/src/ModelImport.tsx`, `frontend/src/Models.tsx`.
+  - File chung (chỉ thêm): `config/settings.py` (trường `model_signing_key`), `.env.example`, `api/security_mw.py` (1 dòng `RULES`), `frontend/src/api.ts` (cuối file).
+  - Che khóa trong log: `security/logredact.py`.
+- **Ghi chú cho Lâm** (sửa file của Lâm, xin xem lại):
+  - `frontend/nginx.conf`: thêm `location = /api/models/import` (`client_max_body_size 4g`, không đệm, timeout 600 s). Các route khác giữ giới hạn mặc định 1 MB.
+  - `.dockerignore` và `.gitignore`: thêm `data/exports`, `*.sssmodel`.
+- **Việc cần làm trên server:**
+  1. Thêm `MODEL_SIGNING_KEY` **giống hệt** máy Nam vào `.env` cạnh `docker-compose.prod.yml`. Gửi khóa qua kênh riêng, không qua git hay chat nhóm.
+  2. `git pull`, rồi `docker compose -f docker-compose.prod.yml up -d --build`.
+  3. Đẩy mô hình theo hướng dẫn ở `TONG_QUAN.md` mục 3.4.
+
+## 2026-12-07 · Nam (cùng Claude) · T-55: chuyển dữ liệu huấn luyện sang clean-v2, chấm lại mô hình; xóa sao lưu chưa mã hóa; thu lại 8 video mất bình luận
+- **Sửa gì:** (chỉ chạy lệnh và cập nhật tài liệu, không sửa code)
+  - **Đồng bộ làm sạch.** T-51 nâng `PIPELINE_VERSION` lên `clean-v2`, nhưng tập huấn luyện vẫn ở `clean-v1`, nên lúc học và lúc dự đoán mô hình gặp văn bản làm sạch khác nhau.
+    - Đã chạy `python -m pipeline datasets`, `simulate --seed 42` (cùng câu chữ, làm sạch v2) và `assess --all`.
+    - F1 MXH của cả 22 lần huấn luyện không đổi. 2 mô hình đang dùng không đổi nhãn câu nào khi đầu vào chuyển từ v1 sang v2. Không cần huấn luyện lại. Kết quả ghi ở `TONG_QUAN.md` mục 4.
+  - **Sao lưu.**
+    - Tạo bản sao lưu mã hóa mới `20261207-221131-sss_db.sql.gz.enc`, đã thử giải mã, có đủ bảng `predict_*`.
+    - Xóa 2 bản sao lưu cũ chưa mã hóa (`20261101-...sql.gz`, `20261106-...sql.gz`), vì chúng chứa nội dung gốc ở dạng rõ.
+  - **Thu lại 8 video** từng mất toàn bộ bình luận vì lỗi trùng `post_id` (Lâm đã sửa ở T-53): được 2.837 bình luận vào bộ train.
+    - `clean --dataset train` làm sạch lại 5.639 bài cũ theo v2.
+    - Bộ train còn 5.852 câu tiếng Việt dùng được để gán nhãn (T-16).
+  - Luồng giả lập ở bộ dự đoán đã được sinh lại, rồi chạy `clean --dataset predict`, `predict`, `trends` và `monitor`. `e2e_eval` cho số liệu như cũ (12/12 kiểm tra bảo mật).
+- **File chính:** `TONG_QUAN.md`, `data/experiments/e2e_eval.json`.
+- **Ghi chú cho Lâm:** trên máy Lâm cần chạy `python -m pipeline datasets`, `simulate`, `assess --all` để tập huấn luyện cũng lên clean-v2.
 ## 2026-12-07 · Nam (cùng Claude) · Ghép T-53 của Lâm: phần mô hình, gán nhãn, giả lập, bảo mật theo 2 bộ bảng train/predict
 - **Sửa gì:** (Lâm đã đổi `pipeline/steps.py` và `api/app_routes.py`; đây là phần còn lại bên Nam)
   - **Giả lập** (`pipeline/simulate.py`): luồng bình luận giả lập ghi vào bộ **dự đoán** (`predict_raw_posts`). Từ T-53, xu hướng, giám sát và Tổng quan chỉ đọc bộ này; nếu vẫn ghi vào `raw_posts`, dữ liệu giả lập sẽ không hiện ở đâu.
