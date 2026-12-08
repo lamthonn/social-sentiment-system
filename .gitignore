@@ -22,3 +22,6 @@ data/logs/
 data/backups/
 data/certs/
 data/experiments/cache/
+# (Nam, T-56) gói mô hình xuất ra để đẩy lên server - file lớn, có thể chứa pickle
+data/exports/
+*.sssmodel

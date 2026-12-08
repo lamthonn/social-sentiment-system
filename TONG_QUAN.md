@@ -380,6 +380,25 @@ docker compose -f docker-compose.prod.yml exec api python -m security.users add 
 # cập nhật: git pull rồi chạy lại lệnh up -d --build
 ```
 
+**Đẩy mô hình đã huấn luyện ở máy khác lên server (T-56, đề xuất).** Server chỉ có CPU, nên huấn luyện ở máy có GPU rồi đẩy lên. `models/sentiment/bundle.py` đóng gói artifact cùng bản ghi `model_runs` thành file `.sssmodel` và ký HMAC-SHA256 bằng `MODEL_SIGNING_KEY`. Khóa này phải **giống nhau** trong `.env` của hai máy và không đưa vào git. Server kiểm chữ ký **trước** khi giải nén, vì `model.joblib` là pickle, nạp là chạy mã. Sau đó server kiểm tên và loại file, SHA-256 từng file, mã băm artifact, rồi niêm phong lại, chạy cổng kiểm định trên server và nạp thử. Lỗi ở bất kỳ bước nào thì gỡ hết. Mô hình nhập xong hiện ở trang Mô hình (thẻ "nhập từ máy khác") và chọn hoặc tự chọn như mô hình huấn luyện tại chỗ. Ensemble tự kéo theo các thành viên.
+
+```bash
+# máy huấn luyện: tạo gói (mặc định ghi vào data/exports/, đã có trong .gitignore)
+python -m models.sentiment.bundle export --run-code sentiment-visobert-v2-20261118-2308
+
+# cách 1 - qua SSH (nên dùng cho PhoBERT/ViSoBERT 370-520 MB)
+scp data/exports/sentiment-visobert-v2-20261118-2308.sssmodel <server>:/tmp/
+ssh <server>
+docker cp /tmp/sentiment-visobert-v2-20261118-2308.sssmodel sss-api-1:/app/data/
+docker exec sss-api-1 python -m models.sentiment.bundle import /app/data/sentiment-visobert-v2-20261118-2308.sssmodel --by nam --delete-after [--select]
+rm /tmp/*.sssmodel
+
+# cách 2 - webapp: trang Mô hình -> "Đẩy mô hình từ máy khác lên" (quản trị). Gửi tới POST /models/import (luồng byte, tối đa 4 GB);
+# nhập chạy nền, kết quả ở /pipeline/runs?step=model-import
+```
+
+Nếu server chưa có tập MXH (`data/datasets/social/`), cổng kiểm định vẫn chạy các kiểm tra còn lại, và F1 MXH giữ số của máy gốc. Gói ghi phiên bản Python, scikit-learn, torch và transformers của máy xuất. Mô hình TF-IDF (joblib) có thể lỗi nếu scikit-learn hai máy khác nhau, khi đó bước nạp thử sẽ từ chối.
+
 ---
 
 ## 4. Kết quả thực nghiệm hiện có

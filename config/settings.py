@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # Sinh bằng: python -m security.crypto genkey. Để trống -> lưu dạng rõ (monitor sẽ cảnh báo).
     data_encryption_key: str = ""
 
+    # (Nam, T-56) Khóa HMAC ký gói mô hình (models/sentiment/bundle.py) - đặt GIỐNG NHAU ở máy huấn luyện và server.
+    # Thiếu khóa thì không xuất/nhập được mô hình (file joblib là pickle, nạp là chạy mã).
+    model_signing_key: str = ""
+
     @property
     def database_url(self) -> str:
         return (
