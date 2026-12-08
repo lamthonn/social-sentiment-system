@@ -436,6 +436,8 @@ Các thực nghiệm bổ sung:
 
 **Lần thu thập YouTube thật đầu tiên (23/11/2026, máy Nam).** 6 từ khóa × 6 video → 2.970 bình luận, còn 1.422 câu tiếng Việt dùng được sau làm sạch (48%; 35% không phải tiếng Việt). Tỉ lệ dự đoán độ tin cậy thấp: quan điểm 4,1% (giả lập 0,9%), cảm xúc 48,6% (giả lập 26%), nên số trên dữ liệu giả lập là lạc quan, nhất là cảm xúc. Chưa có nhãn thật để đo F1.
 
+**Chuyển sang làm sạch clean-v2 (07/12/2026, máy Nam).** T-51 của Lâm đổi cách làm sạch: không còn chèn khoảng trắng quanh dấu câu, số và emoji. Đã làm sạch lại UIT-VSFC, UIT-VSMEC và tập MXH giả lập theo `clean-v2` rồi chấm lại 22 lần huấn luyện (`assess --all`). F1 MXH của cả 22 lần **không đổi**. Kiểm tra trực tiếp: 352/1.500 câu test MXH, 3.166/3.166 câu test VSFC và 395/693 câu test VSMEC khác nhau giữa v1 và v2, nhưng 2 mô hình đang dùng **không đổi nhãn câu nào**; xác suất chỉ lệch 1–5%. Vì vậy **không cần huấn luyện lại** khi chuyển sang clean-v2. Mô hình mới vẫn nên huấn luyện trên dữ liệu v2 cho khớp đầu vào.
+
 Giới hạn: DP-SGD và học liên kết toàn bộ Transformer chưa làm được vì GPU 4 GB không đủ bộ nhớ; các thực nghiệm DP và gom chủ đề dùng embedding ViSoBERT **tiền huấn luyện, đóng băng** để bảo đảm DP có ý nghĩa.
 
 ---
