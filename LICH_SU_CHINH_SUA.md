@@ -15,6 +15,23 @@ Người sửa ghi tên thật (Nam hoặc Lâm). Nếu Claude làm trên máy c
 
 ---
 
+## 2026-12-08 · Nam (cùng Claude) · T-57: đẩy mô hình theo từng phần (vượt giới hạn proxy, song song, tải tiếp khi đứt mạng)
+- **Vì sao:** proxy ngoài của `sss.codestech.site` (nginx) chặn request trên khoảng 100 MB (đo: 20 MB qua, 120 MB bị 413). Gói ViSoBERT 373 MB và ensemble cảm xúc 520 MB không đẩy được bằng 1 request như T-56. Đứt mạng giữa chừng cũng phải gửi lại từ đầu.
+- **Sửa gì (đề xuất, chưa có trong thuyết minh):**
+  - API `/models/import/uploads`: mở phiên, `PUT ?offset=` từng phần (kiểm SHA-256 từng phần nếu client gửi), xem phần đã nhận, `finish`, hủy. Server ghi vào file cấp sẵn kích thước, không phải ghép. Phiên bỏ dở xóa sau 24 giờ. Kiểm dung lượng đĩa trống trước khi nhận.
+  - `finish` khi server đang nhập gói khác trả 423 và **giữ** phần đã tải (trước đây sẽ xóa luôn file vừa tải lên).
+  - Lệnh mới `python -m models.sentiment.bundle push <gói> --url <webapp> --user <admin> [--select]`: 4 luồng song song, thử lại có giãn cách, chạy lại để tải tiếp (mã phiên lưu ở `<gói>.upload.json`).
+  - Webapp: thẻ "Đẩy mô hình từ máy khác lên" dùng cùng cơ chế, có nút Tạm dừng, chọn lại đúng file để tải tiếp.
+  - Cấu hình `MODEL_UPLOAD_CHUNK_MB` (mặc định 8). Route mới chỉ admin, có giới hạn tần suất riêng 3000/phút. Không ghi nhật ký từng `PUT` phần (mở và kết thúc phiên vẫn ghi).
+  - Không nén: trọng số safetensors nén zlib còn to hơn 5,7%.
+  - Đẩy 1 file: `export --selected` gộp mọi mô hình đang dùng vào 1 gói. Gói ghi (có ký) danh sách `primary` = mô hình người dùng xuất. Sửa lỗi T-56: nhập gói nhiều mô hình với `--select` trước đây bỏ qua mô hình không phải ensemble nếu gói có 1 ensemble bất kỳ; nay chỉ chọn mô hình trong `primary`, thành viên ensemble kéo theo không bị chọn. Đã thử trên image server với DB trống: gói gộp 893 MB nhập xong, chọn đúng ViSoBERT (3 lớp) và ensemble (7 nhãn).
+- **File chính:** `api/app_routes.py`, `api/security_mw.py`, `models/sentiment/bundle.py`, `models/sentiment/test_bundle.py`, `frontend/src/api.ts`, `frontend/src/ModelImport.tsx`, `config/settings.py`, `.env.example`, `TONG_QUAN.md`.
+- **Sửa file của Lâm:** `frontend/nginx.conf`: `location = /api/models/import` đổi thành `location ^~ /api/models/import` để các route `/uploads/...` cũng được gửi body lớn.
+- **Sửa lỗi chung của webapp (file `frontend/src/main.tsx` do Lâm tạo):** antd v5 trên React 19 không hiện thông báo nổi (`message.success/error/info...`, dùng ở 13 trang) vì antd mặc định render kiểu React 18. Thêm `unstableSetRender` (có sẵn trong antd 5.29, không cài thêm gói) để antd dùng `createRoot` của React 19. Đã thử trên Chrome: thông báo hiện lại.
+- **Thử giao diện trên Chrome (Playwright):** chọn 1 file gộp 893 MB, bấm Tạm dừng ở khoảng 50%, chọn lại đúng file thì tải tiếp từ 51%. Tổng 112 phần đúng bằng số phần của file, không gửi trùng. Nhập xong báo thành công.
+- **Kiểm thử:** 102 test đạt, frontend build đạt. Thử thật trên máy Nam: gói 373 MB ngắt ở 43% rồi chạy lại thì tải tiếp từ 168 MB. Đẩy liền 2 gói thì gói thứ 2 chờ gói đầu nhập xong rồi mới nhập. Sai SHA-256 phần trả 422, chưa đủ phần trả 409, gói rác trả 400, không để lại file sót.
+- **Lâm cần làm:** sau khi merge thì build lại trên server (`docker compose -f docker-compose.prod.yml up -d --build`). Proxy ngoài phải cho phép body ≥ 8 MB (hiện đã đạt); nếu nhỏ hơn thì giảm `MODEL_UPLOAD_CHUNK_MB` trong `.env` server.
+
 ## 2026-12-07 · Nam (cùng Claude) · T-56: đẩy mô hình đã huấn luyện ở máy khác lên server (SSH hoặc webapp)
 - **Sửa gì:**
   - `models/sentiment/bundle.py` (đề xuất, chưa có trong thuyết minh): `export` / `verify` / `import`.

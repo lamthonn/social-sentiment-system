@@ -138,10 +138,13 @@ def export(run_codes: list[str], out: Path | None = None) -> Path:
             if bad:
                 raise BundleError(f"{r.run_code} có file lạ, không xuất: {bad}")
             runs.append({**{f: getattr(r, f) for f in FIELDS}, "created_at": r.created_at.isoformat(), "files": files})
-    meta = {"format": FORMAT, "exported_at": datetime.now().isoformat(timespec="seconds"), "versions": _versions(), "runs": runs}
+    # "primary" = các lần huấn luyện người dùng chọn xuất (không gồm thành viên ensemble) - khi nhập với --select chỉ chọn các lần này
+    meta = {"format": FORMAT, "exported_at": datetime.now().isoformat(timespec="seconds"), "versions": _versions(), "runs": runs,
+            "primary": list(dict.fromkeys(run_codes))}
     payload = json.dumps(meta, ensure_ascii=False, sort_keys=True, indent=1).encode("utf-8")
     sig = _sign(payload)
-    out = out or (root / "data" / "exports" / f"{run_codes[0]}{SUFFIX}")
+    name = run_codes[0] if len(set(run_codes)) == 1 else f"models-{datetime.now():%Y%m%d-%H%M}"
+    out = out or (root / "data" / "exports" / f"{name}{SUFFIX}")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(out.suffix + ".part")
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:  # safetensors nén không được bao nhiêu
@@ -218,6 +221,10 @@ def import_bundle(path: Path, by: str = "cli", make_selected: bool = False) -> d
     from security.integrity import build_manifest, manifest_digest, seal
 
     meta = read_verified(path)
+    # gói cũ (chưa có "primary"): coi lần huấn luyện là chính nếu không phải thành viên của ensemble nào trong gói
+    member_codes = {m for r in meta["runs"] if r.get("model_key") == "ensemble"
+                    for m in (json.loads(r["params"]) if isinstance(r.get("params"), str) else r.get("params") or {}).get("members", [])}
+    primary = set(meta.get("primary") or [r["run_code"] for r in meta["runs"] if r["run_code"] not in member_codes])
     models_dir = _models_dir()
     root = models_dir.parent.parent
     staging = models_dir / f".import-{datetime.now():%Y%m%d-%H%M%S}"
@@ -274,9 +281,8 @@ def import_bundle(path: Path, by: str = "cli", make_selected: bool = False) -> d
             s.commit()
             for code in report["imported"]:
                 row = s.scalars(select(ModelRun).where(ModelRun.run_code == code)).first()
-                if make_selected and row.model_key != "ensemble" and any(
-                        r["run_code"] != code and r["model_key"] == "ensemble" for r in meta["runs"]):
-                    continue  # gói ensemble: chỉ chọn chính ensemble, không chọn thành viên
+                if make_selected and code not in primary:
+                    continue  # thành viên ensemble kéo theo: không chọn, chỉ chọn lần huấn luyện người dùng xuất
                 if make_selected:
                     from models.sentiment.validate import passed
                     if not passed(row):
@@ -304,6 +310,108 @@ def import_bundle(path: Path, by: str = "cli", make_selected: bool = False) -> d
     return report
 
 
+def push(path: Path, url: str, user: str, password: str, make_selected: bool = False, workers: int = 4,
+         retries: int = 6, log=print) -> dict:
+    """(Nam, T-57) Đẩy gói lên server qua API tải lên từng phần (/models/import/uploads).
+    Song song `workers` phần, mỗi phần thử lại tối đa `retries` lần; đứt giữa chừng thì chạy lại lệnh để tải tiếp
+    (mã phiên lưu ở <gói>.upload.json, server giữ 24 giờ)."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+
+    path = Path(path)
+    size = path.stat().st_size
+    base = url.rstrip("/")
+    if not base.endswith("/api") and "://localhost:8000" not in base and "://127.0.0.1:8000" not in base:
+        base += "/api"  # đi qua nginx của webapp
+    state_file = path.with_name(path.name + ".upload.json")
+    token = {"v": ""}
+    login_lock = threading.Lock()
+
+    def login() -> None:
+        r = httpx.post(f"{base}/auth/login", json={"username": user, "password": password}, timeout=30)
+        if r.status_code != 200:
+            raise BundleError(f"Đăng nhập server thất bại ({r.status_code}): {r.text[:200]}")
+        token["v"] = r.json()["token"]
+
+    def call(method: str, p: str, headers: dict | None = None, **kw) -> httpx.Response:
+        for attempt in range(retries):
+            try:
+                r = httpx.request(method, f"{base}{p}", headers={"Authorization": f"Bearer {token['v']}", **(headers or {})},
+                                  timeout=httpx.Timeout(30, write=300, read=300), **kw)
+            except httpx.TransportError as e:
+                err = f"mất kết nối: {e}"
+            else:
+                if r.status_code == 401 and attempt == 0:
+                    with login_lock:
+                        login()
+                    continue
+                if r.status_code < 500 and r.status_code not in (408, 422, 429):
+                    return r
+                err = f"HTTP {r.status_code}"
+            wait = min(2 ** attempt, 30)
+            log(f"  {method} {p.split('?')[0]}: {err}, thử lại sau {wait}s")
+            time.sleep(wait)
+        raise BundleError(f"{method} {p} thất bại sau {retries} lần thử")
+
+    def ok(r: httpx.Response) -> dict:
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail")
+            except ValueError:
+                detail = r.text[:200]
+            raise BundleError(f"Server trả {r.status_code}: {detail}")
+        return r.json()
+
+    read_verified(path)  # đừng tải 500 MB lên rồi mới biết khóa sai
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # không in từng request
+    login()
+    st, received = None, []
+    if state_file.exists():
+        prev = json.loads(state_file.read_text(encoding="utf-8"))
+        if prev.get("base") == base and prev.get("size") == size and prev.get("mtime") == path.stat().st_mtime:
+            r = call("GET", f"/models/import/uploads/{prev['upload_id']}")
+            if r.status_code == 200:
+                st, received = prev, r.json()["received"]
+                log(f"Tải tiếp phiên {prev['upload_id']} (đã có {sum(e - s for s, e in received) / 1024**2:.0f} MB)")
+    if st is None:
+        res = ok(call("POST", "/models/import/uploads", json={"name": path.name, "size": size}))
+        st = {"base": base, "upload_id": res["upload_id"], "size": size, "mtime": path.stat().st_mtime, "chunk_size": res["chunk_size"]}
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+    chunk = st["chunk_size"]
+    todo = [o for o in range(0, size, chunk) if not any(s <= o and min(o + chunk, size) <= e for s, e in received)]
+    done = {"b": size - sum(min(chunk, size - o) for o in todo)}
+    lock = threading.Lock()
+    t0 = time.time()
+
+    def send(off: int) -> None:
+        with path.open("rb") as f:
+            f.seek(off)
+            data = f.read(chunk)
+        ok(call("PUT", f"/models/import/uploads/{st['upload_id']}?offset={off}", content=data,
+                headers={"Content-Type": "application/octet-stream", "X-Chunk-Sha256": hashlib.sha256(data).hexdigest()}))
+        with lock:
+            done["b"] += len(data)
+            mbps = done["b"] / 1024**2 / max(time.time() - t0, 1e-6)
+            log(f"  {done['b'] / size:6.1%}  {done['b'] / 1024**2:7.1f}/{size / 1024**2:.1f} MB  ~{mbps:.1f} MB/s")
+
+    log(f"Đẩy {path.name} ({size / 1024**2:.1f} MB) lên {base}: {len(todo)} phần x {chunk // 1024**2} MB, {workers} luồng song song")
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(send, todo))  # lỗi ở 1 phần -> dừng; chạy lại lệnh để tải tiếp
+    for _ in range(120):  # server đang nhập gói khác (423) -> chờ, tối đa 30 phút
+        r = call("POST", f"/models/import/uploads/{st['upload_id']}/finish?select_after={str(make_selected).lower()}")
+        if r.status_code != 423:
+            break
+        log("  Server đang nhập gói khác, chờ 15s rồi kết thúc lại...")
+        time.sleep(15)
+    res = ok(r)
+    state_file.unlink(missing_ok=True)
+    log(f"Server đã nhận đủ, chữ ký hợp lệ. Đang nhập nền: {', '.join(res['runs'])} - xem kết quả ở trang Mô hình")
+    return res
+
+
 def _cli() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -311,7 +419,8 @@ def _cli() -> None:
     ap = argparse.ArgumentParser(prog="models.sentiment.bundle")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("export", help="đóng gói + ký 1 hoặc nhiều lần huấn luyện")
-    p.add_argument("--run-code", action="append", required=True)
+    p.add_argument("--run-code", action="append", help="lặp lại để gộp nhiều mô hình vào 1 file")
+    p.add_argument("--selected", action="store_true", help="(T-57) gộp mọi mô hình đang dùng (mỗi task 1 mô hình) vào 1 file")
     p.add_argument("--out", type=Path)
     p = sub.add_parser("verify", help="kiểm chữ ký và nội dung gói, không nhập")
     p.add_argument("file", type=Path)
@@ -320,10 +429,29 @@ def _cli() -> None:
     p.add_argument("--select", action="store_true", help="chọn luôn làm mô hình đang dùng (phải qua cổng kiểm định)")
     p.add_argument("--by", default="cli")
     p.add_argument("--delete-after", action="store_true", help="xóa file gói sau khi nhập (dùng cho file tải lên qua webapp)")
+    p = sub.add_parser("push", help="(T-57) đẩy gói lên server qua webapp: chia phần, song song, đứt mạng chạy lại để tải tiếp")
+    p.add_argument("file", type=Path)
+    p.add_argument("--url", required=True, help="địa chỉ webapp, VD http://sss.codestech.site")
+    p.add_argument("--user", required=True, help="tài khoản admin trên server; mật khẩu hỏi khi chạy (hoặc biến môi trường SSS_PASSWORD)")
+    p.add_argument("--select", action="store_true", help="chọn luôn làm mô hình đang dùng (phải qua cổng kiểm định)")
+    p.add_argument("--workers", type=int, default=4)
     args = ap.parse_args()
     try:
+        if args.cmd == "push":
+            import getpass
+            import os
+            pw = os.environ.get("SSS_PASSWORD") or getpass.getpass(f"Mật khẩu {args.user}: ")
+            push(args.file, args.url, args.user, pw, make_selected=args.select, workers=max(1, min(args.workers, 8)))
+            return
         if args.cmd == "export":
-            out = export(args.run_code, args.out)
+            codes = list(args.run_code or [])
+            if args.selected:
+                with SessionLocal() as s:
+                    codes += [r.run_code for r in s.scalars(select(ModelRun).where(ModelRun.selected.is_(True)).order_by(ModelRun.task))]
+            if not codes:
+                raise BundleError("Cần --run-code <mã> hoặc --selected")
+            print("Đóng gói:", ", ".join(dict.fromkeys(codes)))
+            out = export(codes, args.out)
             print(f"Đã đóng gói: {out} ({out.stat().st_size / 1024**2:.1f} MB)")
         elif args.cmd == "verify":
             meta = read_verified(args.file)

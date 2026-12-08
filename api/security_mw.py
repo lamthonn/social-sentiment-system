@@ -36,6 +36,7 @@ RULES: list[tuple[str, re.Pattern, str | None]] = [(m, re.compile(p), r) for m, 
     ("POST", r"^/labeling/items/\d+/label$", "analyst"),
     ("POST", r"^/labeling/(batches|import|gold)$", "admin"),
     ("POST", r"^/models/import$", "admin"),  # (Nam, T-56) tải lên gói mô hình đã ký
+    ("GET|POST|PUT|DELETE", r"^/models/import/uploads(/[0-9a-f]{32}(/finish)?)?$", "admin"),  # (Nam, T-57) tải lên từng phần
 ]]
 # xem dữ liệu chi tiết cũng được ghi nhật ký (lưu vết truy cập dữ liệu)
 AUDITED_GET = re.compile(r"^/(posts|analysis/posts|audit|users)")
@@ -53,7 +54,9 @@ def client_ip(request: Request) -> str:
 
 
 # ----- giới hạn tần suất (cửa sổ trượt 60 giây, theo IP) -----
-RATE_LIMITS = [(re.compile(r"^/pipeline/run$"), 10), (re.compile(r"^/auth/login$"), 30), (re.compile(r".*"), 600)]
+RATE_LIMITS = [(re.compile(r"^/pipeline/run$"), 10),
+               (re.compile(r"^/models/import/uploads/"), 3000),  # (Nam, T-57) gói 520 MB = 65 phần 8 MB, thử lại thêm vài lần
+               (re.compile(r"^/auth/login$"), 30), (re.compile(r".*"), 600)]
 _hits: dict[tuple[str, str], deque] = defaultdict(deque)
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -110,7 +113,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.user = {"username": user.username, "role": user.role}
         response = await call_next(request)
         u = request.state.user
-        if u and (request.method != "GET" or AUDITED_GET.match(path)) and not path.startswith("/auth/"):
+        chunk_put = request.method == "PUT" and path.startswith("/models/import/uploads/")  # (Nam, T-57) mở/kết thúc phiên vẫn được ghi
+        if u and (request.method != "GET" or AUDITED_GET.match(path)) and not path.startswith("/auth/") and not chunk_put:
             detail = f"{request.method} {path}" + (f"?{request.url.query}" if request.url.query else "")
             audit(u["username"], f"{request.method.lower()} {path.split('/')[1]}", detail, client_ip(request), response.status_code < 400)
         return _with_headers(response)

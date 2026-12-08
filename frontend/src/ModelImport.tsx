@@ -19,6 +19,7 @@ export default function ModelImport({ onDone }: { onDone: () => void }) {
   const [last, setLast] = useState<PipelineRunInfo | null>(null)
   const [waiting, setWaiting] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const ctrl = useRef<AbortController | null>(null)
 
   const refresh = () => modelImportApi.lastRun().then((r) => {
     const run = r.items[0] ?? null
@@ -43,8 +44,9 @@ export default function ModelImport({ onDone }: { onDone: () => void }) {
   const upload = async () => {
     if (!file) return
     setProgress(0)
+    ctrl.current = new AbortController()
     try {
-      const r = await modelImportApi.upload(file, selectAfter, setProgress)
+      const r = await modelImportApi.upload(file, selectAfter, setProgress, ctrl.current.signal)
       message.info(`Chữ ký hợp lệ. Đang nhập ${r.runs.join(', ')} (kiểm định + nạp thử có thể mất vài phút)`, 6)
       setFile(null)
       if (input.current) input.current.value = ''
@@ -54,6 +56,7 @@ export default function ModelImport({ onDone }: { onDone: () => void }) {
       message.error((e as Error).message, 8)
     } finally {
       setProgress(null)
+      ctrl.current = null
     }
   }
 
@@ -62,10 +65,11 @@ export default function ModelImport({ onDone }: { onDone: () => void }) {
     <Card size="small" title="Đẩy mô hình từ máy khác lên (gói .sssmodel)">
       <Space direction="vertical" style={{ width: '100%' }}>
         <Paragraph type="secondary" style={{ margin: 0 }}>
-          Trên máy đã huấn luyện, tạo gói: <Text code>python -m models.sentiment.bundle export --run-code &lt;mã lần huấn luyện&gt;</Text>.
+          Trên máy đã huấn luyện, gộp mọi mô hình đang dùng vào 1 file: <Text code>python -m models.sentiment.bundle export --selected</Text> (hoặc <Text code>--run-code &lt;mã&gt;</Text> cho từng mô hình), rồi chọn file đó ở đây.
           Gói được ký bằng <Text code>MODEL_SIGNING_KEY</Text>, khóa này phải giống nhau trong <Text code>.env</Text> của hai máy.
           Server kiểm chữ ký trước khi giải nén, rồi chạy cổng kiểm định và nạp thử. Sau đó mô hình hiện trong bảng bên dưới và chọn được như mô hình huấn luyện tại chỗ.
-          File lớn (PhoBERT, ViSoBERT 370–520 MB) nên đẩy qua SSH (xem TONG_QUAN.md).
+          Gói được gửi thành từng phần nhỏ, 4 phần song song, lỗi mạng tự thử lại. Nếu dừng giữa chừng, chọn lại đúng file đó để tải tiếp từ chỗ dừng.
+          Từ dòng lệnh: <Text code>python -m models.sentiment.bundle push &lt;gói&gt; --url &lt;địa chỉ webapp&gt; --user &lt;admin&gt;</Text>.
         </Paragraph>
         <Space wrap>
           <input ref={input} type="file" accept=".sssmodel,.zip" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
@@ -73,6 +77,7 @@ export default function ModelImport({ onDone }: { onDone: () => void }) {
           <Button type="primary" disabled={!file || progress !== null || waiting} loading={progress !== null || waiting} onClick={upload}>
             Tải lên và nhập
           </Button>
+          {progress !== null && <Button danger onClick={() => ctrl.current?.abort()}>Tạm dừng</Button>}
           {file && <Text type="secondary">{(file.size / 1024 ** 2).toFixed(1)} MB</Text>}
         </Space>
         {progress !== null && <Progress percent={progress} size="small" />}

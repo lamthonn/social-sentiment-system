@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     # (Nam, T-56) Khóa HMAC ký gói mô hình (models/sentiment/bundle.py) - đặt GIỐNG NHAU ở máy huấn luyện và server.
     # Thiếu khóa thì không xuất/nhập được mô hình (file joblib là pickle, nạp là chạy mã).
     model_signing_key: str = ""
+    # (Nam, T-57) Kích thước mỗi phần khi tải gói mô hình lên qua webapp/CLI push (MB). Phải nhỏ hơn client_max_body_size
+    # của mọi proxy đứng trước server (proxy ngoài của sss.codestech.site chặn khoảng 100 MB).
+    model_upload_chunk_mb: int = 8
 
     @property
     def database_url(self) -> str:
