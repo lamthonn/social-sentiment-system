@@ -375,25 +375,82 @@ export const labelingApi = {
 // ===== (Nam, T-56) Đẩy mô hình đã huấn luyện ở máy khác lên server (gói .sssmodel đã ký) =====
 export interface ModelImportStarted { started: boolean; runs: string[]; bytes: number; source_versions: Record<string, string> | null }
 export const modelImportApi = {
-  /** Gửi nguyên file làm thân request (application/octet-stream) - XHR để có tiến độ tải lên. */
-  upload: (file: File, selectAfter: boolean, onProgress: (pct: number) => void) =>
-    new Promise<ModelImportStarted>((resolve, reject) => {
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', `${BASE_URL}/models/import?${qs({ select_after: selectAfter })}`)
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
-      if (auth.token) xhr.setRequestHeader('Authorization', `Bearer ${auth.token}`)
-      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)) }
-      xhr.onload = () => {
-        let body: { detail?: unknown } & Partial<ModelImportStarted> = {}
-        try { body = JSON.parse(xhr.responseText) } catch { /* không phải JSON (VD nginx 413) */ }
-        if (xhr.status >= 200 && xhr.status < 300) return resolve(body as ModelImportStarted)
-        if (xhr.status === 401) { auth.set(null); window.dispatchEvent(new Event('sss-logout')) }
-        const detail = typeof body.detail === 'string' ? body.detail : xhr.status === 413 ? 'Gói quá lớn so với giới hạn của máy chủ' : ''
-        reject(new ApiError(xhr.status, detail || `Tải lên thất bại (${xhr.status})`))
+  /** (T-57) Tải gói lên theo từng phần (/models/import/uploads): vượt giới hạn body của proxy, 4 phần song song,
+   *  mỗi phần thử lại tối đa 6 lần. Dừng/đứt mạng thì chọn lại đúng file đó để tải tiếp (server giữ phiên 24 giờ). */
+  upload: async (file: File, selectAfter: boolean, onProgress: (pct: number) => void, signal?: AbortSignal): Promise<ModelImportStarted> => {
+    const key = `sss-upload:${file.name}:${file.size}:${file.lastModified}`
+    type Session = { upload_id: string; size: number; chunk_size?: number; received: [number, number][] }
+    let sess: Session | null = null
+    let chunk = Number(localStorage.getItem(`${key}:chunk`)) || 0
+    const saved = localStorage.getItem(key)
+    if (saved && chunk) {
+      try { sess = await request<Session>(`/models/import/uploads/${saved}`) } catch { sess = null }
+    }
+    if (!sess) {
+      sess = await request<Session>('/models/import/uploads', { method: 'POST', body: JSON.stringify({ name: file.name, size: file.size }) })
+      chunk = sess.chunk_size!
+      localStorage.setItem(key, sess.upload_id)
+      localStorage.setItem(`${key}:chunk`, String(chunk))
+    }
+    const { upload_id, received } = sess
+    const covered = (o: number) => received.some(([s, e]) => s <= o && Math.min(o + chunk, file.size) <= e)
+    const todo: number[] = []
+    for (let o = 0; o < file.size; o += chunk) if (!covered(o)) todo.push(o)
+    let done = file.size - todo.reduce((n, o) => n + Math.min(chunk, file.size - o), 0)
+    onProgress(Math.floor((done / file.size) * 100))
+    const sha256 = async (b: ArrayBuffer) => crypto.subtle  // chỉ có trên HTTPS/localhost; HTTP thì bỏ qua (gói vẫn có chữ ký HMAC)
+      ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('') : ''
+    const sendOne = async (off: number) => {
+      const data = await file.slice(off, off + chunk).arrayBuffer()
+      const hash = await sha256(data)
+      for (let attempt = 0; ; attempt++) {
+        if (signal?.aborted) throw new ApiError(0, 'Đã tạm dừng - chọn lại đúng file này để tải tiếp')
+        let status = 0
+        let detail = ''
+        try {
+          const res = await fetch(`${BASE_URL}/models/import/uploads/${upload_id}?offset=${off}`, {
+            method: 'PUT', body: data, signal,
+            headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${auth.token ?? ''}`, ...(hash ? { 'X-Chunk-Sha256': hash } : {}) },
+          })
+          if (res.ok) break
+          status = res.status
+          try { const b = await res.json(); detail = typeof b.detail === 'string' ? b.detail : '' } catch { /* không phải JSON */ }
+        } catch (e) {
+          if (signal?.aborted) throw new ApiError(0, 'Đã tạm dừng - chọn lại đúng file này để tải tiếp')
+          detail = (e as Error).message
+        }
+        if (status === 401) { auth.set(null); window.dispatchEvent(new Event('sss-logout')) }
+        const retry = status === 0 || status === 408 || status === 422 || status === 429 || status >= 500
+        if (!retry || attempt >= 5) {
+          throw new ApiError(status, status === 413 ? 'Phần tải lên vượt giới hạn của proxy - giảm MODEL_UPLOAD_CHUNK_MB trên server'
+            : `${detail || `Tải phần tại byte ${off} thất bại (${status || 'mất kết nối'})`} - chọn lại file để tải tiếp`)
+        }
+        await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 30000)))
       }
-      xhr.onerror = () => reject(new ApiError(0, 'Mất kết nối khi tải lên'))
-      xhr.send(file)
-    }),
+      done += data.byteLength
+      onProgress(Math.floor((done / file.size) * 100))
+    }
+    let next = 0
+    let failed = false  // 1 phần lỗi hẳn -> các luồng khác ngừng lấy phần mới
+    const worker = async () => {
+      try { while (!failed && next < todo.length) await sendOne(todo[next++]) } catch (e) { failed = true; throw e }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker))
+    let res: ModelImportStarted
+    for (let i = 0; ; i++) {  // server đang nhập gói khác (423) -> chờ 15 giây rồi kết thúc lại, tối đa 30 phút
+      try {
+        res = await request<ModelImportStarted>(`/models/import/uploads/${upload_id}/finish?${qs({ select_after: selectAfter })}`, { method: 'POST' })
+        break
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 423 || i >= 120 || signal?.aborted) throw e
+        onProgress(100)
+        await new Promise((r) => setTimeout(r, 15000))
+      }
+    }
+    localStorage.removeItem(key)
+    localStorage.removeItem(`${key}:chunk`)
+    return res
+  },
   /** Lượt nhập gần nhất (bước model-import trong pipeline_runs). */
   lastRun: () => request<PipelineRunsResponse>(`/pipeline/runs?${qs({ page: 1, step: 'model-import' })}`),
 }

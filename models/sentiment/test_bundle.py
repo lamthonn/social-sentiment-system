@@ -77,3 +77,12 @@ def test_corrupted_bytes_are_bundle_error_not_crash(tmp_path):
     path.write_bytes(bytes(data))
     with pytest.raises(bundle.BundleError):
         bundle.read_verified(path)
+
+
+def test_upload_ranges_merge_and_detect_gaps(tmp_path):
+    """(T-57) Phần đã nhận được gộp đúng (kể cả gửi trùng, gửi lệch thứ tự) để biết gói đủ hay còn thiếu."""
+    from api.app_routes import _received
+    (tmp_path / "parts").mkdir()
+    for name in ("16-8", "0-8", "4-8", ".24-8.tmp", "40-8"):  # 4-8 chồng lên 0-8 (gửi lại với vị trí lệch)
+        (tmp_path / "parts" / name).touch()
+    assert _received(tmp_path) == [[0, 12], [16, 24], [40, 48]]  # thiếu 12..16 và 24..40; file .tmp (chưa ghi xong) không tính

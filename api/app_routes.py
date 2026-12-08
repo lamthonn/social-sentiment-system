@@ -372,8 +372,7 @@ async def import_model(request: Request, select_after: bool = False):
     phần nhập (giải nén, kiểm định, nạp thử - có thể vài phút trên CPU) chạy nền, theo dõi ở /pipeline/runs?step=model-import."""
     import uuid
 
-    from models.sentiment.bundle import MAX_TOTAL_BYTES, BundleError, read_verified
-    user = _user(request)
+    from models.sentiment.bundle import MAX_TOTAL_BYTES
     declared = int(request.headers.get("content-length") or 0)
     if declared > MAX_TOTAL_BYTES:
         raise HTTPException(413, "Gói quá lớn")
@@ -390,13 +389,21 @@ async def import_model(request: Request, select_after: bool = False):
                 f.write(chunk)
         if size == 0:
             raise HTTPException(400, "Chưa có nội dung file")
-        try:
-            meta = read_verified(path)  # chữ ký + cấu trúc; sai thì không bao giờ giải nén
-        except BundleError as e:
-            raise HTTPException(400, str(e)) from e
     except BaseException:
         path.unlink(missing_ok=True)
         raise
+    return _start_import(request, path, size, select_after)
+
+
+def _start_import(request: Request, path, size: int, select_after: bool) -> dict:
+    """Kiểm chữ ký gói đã nằm trên đĩa rồi chạy nhập nền. Lỗi thì xóa file."""
+    from models.sentiment.bundle import BundleError, read_verified
+    user = _user(request)
+    try:
+        meta = read_verified(path)  # chữ ký + cấu trúc; sai thì không bao giờ giải nén
+    except BundleError as e:
+        path.unlink(missing_ok=True)
+        raise HTTPException(400, str(e)) from e
     args = [sys.executable, "-m", "models.sentiment.bundle", "import", str(path), "--by", user["username"], "--delete-after"]
     if select_after:
         args.append("--select")
@@ -414,6 +421,153 @@ async def import_model(request: Request, select_after: bool = False):
           request.client.host if request.client else None)
     return {"started": True, "runs": [r["run_code"] for r in meta["runs"]], "bytes": size,
             "source_versions": meta.get("versions")}
+
+
+# ----- (Nam, T-57) Tải gói lên theo từng phần: vượt giới hạn kích thước request của proxy, chạy song song, đứt mạng thì tải tiếp -----
+# Mỗi phiên tải lên là 1 thư mục data/models/.uploads/<id>/ gồm data.bin (cấp sẵn đủ kích thước, ghi đúng vị trí offset)
+# và parts/<offset>-<len> (đánh dấu phần đã ghi xong). Không cần ghép file nên chỉ tốn 1 lần dung lượng; nhiều worker ghi song song an toàn.
+UPLOADS_DIR = DATA_DIR / "models" / ".uploads"
+UPLOAD_TTL = timedelta(hours=24)
+CHUNK_MAX = 64 * 1024**2  # server nhận tối đa 64 MB/phần; kích thước gợi ý lấy từ settings.model_upload_chunk_mb
+
+
+class UploadIn(BaseModel):
+    name: str = Field(max_length=255)
+    size: int = Field(gt=0)
+
+
+def _upload_dir(upload_id: str):
+    import re
+    if not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+        raise HTTPException(400, "Mã phiên tải lên không hợp lệ")
+    d = UPLOADS_DIR / upload_id
+    if not (d / "meta.json").exists():
+        raise HTTPException(404, "Không có phiên tải lên này (có thể đã hết hạn sau 24 giờ) - tải lại từ đầu")
+    return d
+
+
+def _received(d) -> list[list[int]]:
+    """Các đoạn đã ghi xong, đã gộp: [[start, end), ...]."""
+    parts = sorted(tuple(map(int, p.name.split("-"))) for p in (d / "parts").iterdir() if not p.name.startswith("."))
+    out: list[list[int]] = []
+    for off, n in parts:
+        if out and off <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], off + n)
+        else:
+            out.append([off, off + n])
+    return out
+
+
+def _purge_stale_uploads() -> None:
+    import shutil
+    if not UPLOADS_DIR.exists():
+        return
+    cutoff = datetime.now().timestamp() - UPLOAD_TTL.total_seconds()
+    for d in UPLOADS_DIR.iterdir():
+        if d.is_dir() and d.stat().st_mtime < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@router.post("/models/import/uploads", status_code=201)
+def upload_create(body: UploadIn, request: Request):
+    """(Nam, T-57) Mở phiên tải lên. Trả mã phiên + kích thước phần gợi ý."""
+    import shutil
+    import uuid
+
+    from config.settings import settings
+    from models.sentiment.bundle import MAX_TOTAL_BYTES
+    if body.size > MAX_TOTAL_BYTES:
+        raise HTTPException(413, "Gói quá lớn")
+    _purge_stale_uploads()
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(UPLOADS_DIR).free
+    if free < body.size * 2.5:  # file tải lên + giải nén + dư
+        raise HTTPException(507, f"Server không đủ dung lượng trống ({free / 1024**3:.1f} GB) cho gói {body.size / 1024**3:.2f} GB")
+    upload_id = uuid.uuid4().hex
+    d = UPLOADS_DIR / upload_id
+    (d / "parts").mkdir(parents=True)
+    with (d / "data.bin").open("wb") as f:
+        f.truncate(body.size)  # file thưa, chưa chiếm đĩa thật
+    (d / "meta.json").write_text(json.dumps({"name": body.name, "size": body.size, "by": _user(request)["username"],
+                                             "created_at": datetime.now().isoformat()}), encoding="utf-8")
+    chunk = max(1, min(settings.model_upload_chunk_mb, CHUNK_MAX // 1024**2)) * 1024**2
+    return {"upload_id": upload_id, "size": body.size, "chunk_size": chunk, "received": []}
+
+
+@router.get("/models/import/uploads/{upload_id}")
+def upload_status(upload_id: str):
+    """(Nam, T-57) Trạng thái phiên tải lên - dùng để tải tiếp sau khi đứt mạng."""
+    d = _upload_dir(upload_id)
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    return {"upload_id": upload_id, "size": meta["size"], "name": meta["name"], "received": _received(d)}
+
+
+@router.put("/models/import/uploads/{upload_id}")
+async def upload_chunk(upload_id: str, request: Request, offset: int = Query(ge=0)):
+    """(Nam, T-57) Ghi 1 phần vào đúng vị trí offset. Gửi lại cùng phần thì ghi đè (an toàn khi thử lại).
+    Header X-Chunk-Sha256 (nếu có) được kiểm để phát hiện phần bị hỏng trên đường truyền."""
+    import asyncio
+    import hashlib
+    import os
+    d = _upload_dir(upload_id)
+    size = json.loads((d / "meta.json").read_text(encoding="utf-8"))["size"]
+    if int(request.headers.get("content-length") or 0) > CHUNK_MAX:
+        raise HTTPException(413, "Phần quá lớn")
+    buf = bytearray()
+    async for c in request.stream():
+        buf += c
+        if len(buf) > CHUNK_MAX:
+            raise HTTPException(413, "Phần quá lớn")
+    if not buf:
+        raise HTTPException(400, "Phần rỗng")
+    if offset + len(buf) > size:
+        raise HTTPException(400, "Phần vượt quá kích thước gói")
+    want = request.headers.get("x-chunk-sha256")
+    if want and hashlib.sha256(buf).hexdigest() != want.lower():
+        raise HTTPException(422, "Phần bị hỏng trên đường truyền (sai SHA-256) - gửi lại")
+
+    def write() -> None:
+        with (d / "data.bin").open("r+b") as f:
+            f.seek(offset)
+            f.write(buf)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp = d / "parts" / f".{offset}-{len(buf)}.tmp"
+        tmp.touch()
+        tmp.replace(d / "parts" / f"{offset}-{len(buf)}")  # đánh dấu sau khi dữ liệu đã xuống đĩa
+
+    await asyncio.to_thread(write)
+    return {"offset": offset, "length": len(buf)}
+
+
+@router.post("/models/import/uploads/{upload_id}/finish", status_code=202)
+def upload_finish(upload_id: str, request: Request, select_after: bool = False):
+    """(Nam, T-57) Đủ các phần thì kiểm chữ ký và nhập nền như /models/import."""
+    import shutil
+    d = _upload_dir(upload_id)
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    got = _received(d)
+    if got != [[0, meta["size"]]]:
+        missing = meta["size"] - sum(e - s for s, e in got)
+        raise HTTPException(409, f"Chưa nhận đủ gói (thiếu {missing} byte) - tải tiếp các phần còn thiếu")
+    with _lock:
+        p = _procs.get("train")
+        if p and p.poll() is None:  # giữ nguyên phần đã tải, client gọi finish lại sau
+            raise HTTPException(423, "Server đang nhập gói khác hoặc đang huấn luyện - gói đã nhận đủ, thử kết thúc lại sau")
+    incoming = DATA_DIR / "models" / ".incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    path = incoming / f"{upload_id}.sssmodel"
+    (d / "data.bin").replace(path)
+    shutil.rmtree(d, ignore_errors=True)
+    return _start_import(request, path, meta["size"], select_after)
+
+
+@router.delete("/models/import/uploads/{upload_id}")
+def upload_cancel(upload_id: str):
+    """(Nam, T-57) Hủy phiên tải lên, xóa phần đã nhận."""
+    import shutil
+    shutil.rmtree(_upload_dir(upload_id), ignore_errors=True)
+    return {"deleted": upload_id}
 
 
 @router.get("/models/selections")

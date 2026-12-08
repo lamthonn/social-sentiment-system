@@ -384,18 +384,23 @@ docker compose -f docker-compose.prod.yml exec api python -m security.users add 
 
 ```bash
 # máy huấn luyện: tạo gói (mặc định ghi vào data/exports/, đã có trong .gitignore)
-python -m models.sentiment.bundle export --run-code sentiment-visobert-v2-20261118-2308
+python -m models.sentiment.bundle export --selected        # (T-57) mọi mô hình đang dùng gộp vào 1 file models-<thời gian>.sssmodel
+python -m models.sentiment.bundle export --run-code sentiment-visobert-v2-20261118-2308   # hoặc chọn từng mô hình (lặp --run-code để gộp)
 
-# cách 1 - qua SSH (nên dùng cho PhoBERT/ViSoBERT 370-520 MB)
+# cách 1 - lệnh push (nên dùng, T-57): chia phần 8 MB, 4 luồng song song, tự thử lại; đứt mạng thì chạy lại đúng lệnh để tải tiếp
+python -m models.sentiment.bundle push data/exports/sentiment-visobert-v2-20261118-2308.sssmodel --url http://sss.codestech.site --user <admin> [--select]
+
+# cách 2 - webapp: trang Mô hình -> "Đẩy mô hình từ máy khác lên" (quản trị), cùng cơ chế chia phần; dừng giữa chừng thì chọn lại đúng file để tải tiếp
+
+# cách 3 - qua SSH (khi không vào được webapp)
 scp data/exports/sentiment-visobert-v2-20261118-2308.sssmodel <server>:/tmp/
 ssh <server>
 docker cp /tmp/sentiment-visobert-v2-20261118-2308.sssmodel sss-api-1:/app/data/
 docker exec sss-api-1 python -m models.sentiment.bundle import /app/data/sentiment-visobert-v2-20261118-2308.sssmodel --by nam --delete-after [--select]
 rm /tmp/*.sssmodel
-
-# cách 2 - webapp: trang Mô hình -> "Đẩy mô hình từ máy khác lên" (quản trị). Gửi tới POST /models/import (luồng byte, tối đa 4 GB);
-# nhập chạy nền, kết quả ở /pipeline/runs?step=model-import
 ```
+
+**Tải lên theo từng phần (T-57, đề xuất).** Proxy ngoài của `sss.codestech.site` chặn request trên khoảng 100 MB (đo 08/12/2026: 20 MB qua, 120 MB bị 413), nên gửi nguyên gói 373-520 MB không được. API `/models/import/uploads`: `POST` mở phiên (trả `upload_id`, `chunk_size` = `MODEL_UPLOAD_CHUNK_MB`, mặc định 8), `PUT ...?offset=` ghi từng phần vào đúng vị trí (kiểm `X-Chunk-Sha256` nếu có), `GET` xem các đoạn đã nhận để tải tiếp, `POST .../finish` kiểm đủ phần, kiểm chữ ký rồi nhập nền như trước, `DELETE` hủy. Server ghi vào 1 file cấp sẵn kích thước nên không phải ghép file (chỉ tốn 1 lần dung lượng). Phiên bỏ dở bị xóa sau 24 giờ. Khi server đang nhập gói khác, `finish` trả 423 và giữ nguyên phần đã tải, client tự chờ rồi kết thúc lại. Không nén thêm: trọng số `model.safetensors` nén zlib còn to hơn 5,7%. Nhập chạy nền, kết quả ở `/pipeline/runs?step=model-import`. `POST /models/import` (gửi nguyên file) vẫn giữ cho mạng nội bộ.
 
 Nếu server chưa có tập MXH (`data/datasets/social/`), cổng kiểm định vẫn chạy các kiểm tra còn lại, và F1 MXH giữ số của máy gốc. Gói ghi phiên bản Python, scikit-learn, torch và transformers của máy xuất. Mô hình TF-IDF (joblib) có thể lỗi nếu scikit-learn hai máy khác nhau, khi đó bước nạp thử sẽ từ chối.
 
