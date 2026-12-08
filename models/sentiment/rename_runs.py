@@ -23,7 +23,8 @@ from sqlalchemy import select, update
 from models.sentiment.train import RUN_CODE_RE, make_run_code
 from pipeline import MODELS_DIR, ROOT
 from storage.database import SessionLocal
-from storage.models import AnalysisResult, ModelRun
+from storage.datasets import PREDICT, TRAIN
+from storage.models import ModelRun
 
 OLD_RE = re.compile(r"^(?P<ts>\d{8}-\d{6})-(?P<task>sentiment|emotion)-(?P<kind>.+)$")
 
@@ -88,8 +89,9 @@ def run(dry_run: bool = False) -> dict[str, str]:
                         meta = json.loads(meta_file.read_text(encoding="utf-8"))
                         meta.update(run_code=new, version=v)
                         meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-                s.execute(update(AnalysisResult).where(AnalysisResult.model_name == _pred_name(r.model_key, old))
-                          .values(model_name=_pred_name(r.model_key, new)))
+                for AR in (TRAIN.AnalysisResult, PREDICT.AnalysisResult):  # T-53: kết quả dự đoán nằm ở cả hai bộ bảng
+                    s.execute(update(AR).where(AR.model_name == _pred_name(r.model_key, old))
+                              .values(model_name=_pred_name(r.model_key, new)))
                 r.run_code, r.version = new, v
                 r.artifact_path = dst.relative_to(ROOT).as_posix()
             codes = {o: n for o, (n, _) in mapping.items()}

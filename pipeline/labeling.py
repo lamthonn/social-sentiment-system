@@ -28,7 +28,12 @@ from sqlalchemy import and_, func, select
 from pipeline import DATASETS_DIR, SIM_PLATFORM
 from security.import_check import check_csv, neutralize
 from storage.database import SessionLocal
-from storage.models import CleanPost, Label, LabelItem, RawPost, User, VideoMeta
+from storage.models import Label, LabelItem, User
+from storage.datasets import TRAIN
+
+# T-53: gán nhãn lấy bình luận từ bộ bảng TRAIN (menu 1) vì nhãn vàng dùng để huấn luyện/chấm mô hình.
+# Bộ DỰ ĐOÁN (predict_*) là dữ liệu mô hình sẽ chạy trên đó, không gán nhãn từ đây.
+RawPost, CleanPost, VideoMeta = TRAIN.RawPost, TRAIN.CleanPost, TRAIN.VideoMeta
 
 LABEL_DIR = DATASETS_DIR / "labeling"
 GOLD_DIR = DATASETS_DIR / "social_real"

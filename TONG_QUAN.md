@@ -242,7 +242,7 @@ Thay đổi cấu trúc bảng đã có phải thêm câu SQL chạy lại đư�
   4. Gán ngoài Excel: `label-queue` xuất CSV (chặn ô dạng công thức), rồi nhập lại qua trang Quản lý hoặc `label-import`; file được kiểm định trước khi nhập (mục 2.5). Nhãn nhập luôn vào train.
   5. `python -m pipeline gold [--install]` (hoặc nút "Dựng tập vàng") lấy các mục có nhãn thống nhất và ghi `data/datasets/social_real/`: mẫu ngẫu nhiên vào test, còn lại vào train, 10% validation. Tùy chọn `--install` thay `data/datasets/social/` (bản cũ chuyển sang `social_backup-<thời điểm>/`); sau đó chạy `assess --all`. Cột `text` = `clean_text`, để không ghi nội dung gốc có PII ra đĩa.
   - Chỉ lấy bình luận thu thập thật (không lấy `platform='sim'`), tiếng Việt, không spam, không trùng.
-- **Dữ liệu MXH giả lập.** `python -m pipeline simulate` sinh tập có nhãn và luồng 21 ngày (`platform='sim'`) để chạy thử cả chuỗi khi chưa có nhãn thật; `simulate --purge` xóa. Số liệu trên dữ liệu giả lập **không** dùng làm kết quả thật.
+- **Dữ liệu MXH giả lập.** `python -m pipeline simulate` sinh tập có nhãn và luồng 21 ngày (`platform='sim'`, ghi vào bộ bảng **dự đoán** `predict_raw_posts` từ T-53) để chạy thử cả chuỗi khi chưa có nhãn thật; `simulate --purge` xóa ở cả hai bộ bảng; `simulate --move` chuyển luồng cũ (ghi vào bộ train trước T-53) sang bộ dự đoán mà không sinh lại. Số liệu trên dữ liệu giả lập **không** dùng làm kết quả thật.
 
 Mỗi thư mục mô hình có `pipeline_meta.json` ghi cách đọc đầu vào (`tokenizer`: `spm` hoặc `hf`, `word_segment`, `max_len`):
 
@@ -340,7 +340,7 @@ python -m pipeline ensemble --task sentiment|emotion        # kết hợp 2-3 h�
 python -m pipeline label-queue --task sentiment --n 200     # hàng đợi gán nhãn chủ động -> data/datasets/labeling/*.csv
 python -m pipeline label-import --task sentiment --file <x.csv> --user <tên>   # nhập nhãn gán ngoài (có kiểm định)
 python -m pipeline gold [--install]                         # dựng tập MXH thật từ nhãn thống nhất (--install: thay tập giả lập)
-python -m pipeline simulate [--seed 42] | simulate --purge  # dữ liệu MXH GIẢ LẬP (platform='sim')
+python -m pipeline simulate [--seed 42] | simulate --purge | simulate --move  # dữ liệu MXH GIẢ LẬP (platform='sim', bộ dự đoán)
 python -m security.integrity seal|verify                    # niêm phong / kiểm tra mã băm artifact mô hình
 python -m models.sentiment.rename_runs [--dry-run]          # một lần: đổi tên thư mục mô hình cũ sang mã mới
 python -m experiments.<poisoning|topics_eval|dp|federated|robustness|llm|perf|security_eval|domain_eval|e2e_eval|labeling_eval>

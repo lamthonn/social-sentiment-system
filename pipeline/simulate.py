@@ -10,7 +10,8 @@ Sinh hai thứ:
    huấn luyện thích nghi miền (--extra social) và đánh giá chung mọi mô hình (f1_social).
    Mẫu câu chia 2 kho không giao nhau: train/validation dùng kho A, test dùng kho B -> mô hình
    không thể đạt điểm cao chỉ nhờ thuộc lòng mẫu câu.
-2. Luồng bình luận 21 ngày ghi vào raw_posts (platform='sim', xóa được) qua đúng hợp đồng của
+2. Luồng bình luận 21 ngày ghi vào bộ bảng DỰ ĐOÁN predict_raw_posts (platform='sim', xóa được; T-53:
+   xu hướng/giám sát/Tổng quan chỉ đọc bộ dự đoán) qua đúng hợp đồng của
    collector: tác giả qua hash_identifier(), nội dung mã hóa (EncryptedText). Mỗi chủ đề cài sẵn
    một kiểu xu hướng để đối chiếu với bước trends. Nhãn gold: data/datasets/social/stream_gold.parquet.
 
@@ -18,6 +19,7 @@ Nhiễu cài vào: teencode (có loại bộ tiền xử lý không khôi phục
 viết hoa, SĐT/email, @mention, mỉa mai, spam, tiếng Anh, bình luận trùng, 3% nhãn nhiễu (người gán sai).
 
 Chạy: python -m pipeline simulate [--seed 42] [--days 21]     |   python -m pipeline simulate --purge
+Sau đó: python -m pipeline clean --dataset predict && python -m pipeline predict && python -m pipeline trends
 """
 from __future__ import annotations
 
@@ -285,23 +287,47 @@ def _validate_social() -> dict:
 
 
 def purge() -> int:
+    """Xóa dữ liệu giả lập ở CẢ HAI bộ bảng (bộ train còn bản cũ ghi trước T-53). Trả về số bài đã xóa."""
     from sqlalchemy import delete, select
 
+    from storage import datasets
     from storage.database import SessionLocal
-    from storage.models import AnalysisResult, CleanPost, RawPost
+    n = 0
     with SessionLocal() as s:
-        ids = select(RawPost.id).where(RawPost.platform == PLATFORM)
-        s.execute(delete(AnalysisResult).where(AnalysisResult.raw_post_id.in_(ids)))
-        s.execute(delete(CleanPost).where(CleanPost.raw_post_id.in_(ids)))
-        n = s.execute(delete(RawPost).where(RawPost.platform == PLATFORM)).rowcount
+        for ds in (datasets.PREDICT, datasets.TRAIN):
+            ids = select(ds.RawPost.id).where(ds.RawPost.platform == PLATFORM)
+            s.execute(delete(ds.AnalysisResult).where(ds.AnalysisResult.raw_post_id.in_(ids)))
+            s.execute(delete(ds.CleanPost).where(ds.CleanPost.raw_post_id.in_(ids)))
+            n += s.execute(delete(ds.RawPost).where(ds.RawPost.platform == PLATFORM)).rowcount
         s.commit()
     return n
 
 
-def run(seed: int = 42, days: int = 21, sizes: tuple[int, int, int] = (3000, 600, 1500)) -> dict:
+def move_to_predict() -> int:
+    """T-53: chuyển luồng giả lập đã ghi vào bộ TRAIN trước T-53 sang bộ DỰ ĐOÁN (giữ nguyên nội dung đã mã hóa,
+    tác giả đã băm, thời gian), không sinh lại nên tập data/datasets/social/ không đổi. Bản làm sạch và kết quả dự đoán
+    cũ bị bỏ - chạy lại: clean --dataset predict, predict, trends. Trả về số bài đã chuyển."""
+    from sqlalchemy import text
+
+    from storage.database import SessionLocal
+    cols = "platform, post_id, author_hash, content, category, posted_at, collected_at, video_id, parent_id, like_count, reply_count"
+    with SessionLocal() as s:
+        ids = "SELECT id FROM raw_posts WHERE platform = :p"
+        n = s.execute(text(f"INSERT INTO predict_raw_posts ({cols}) SELECT {cols} FROM raw_posts WHERE platform = :p "
+                           "ON CONFLICT (platform, post_id) DO NOTHING"), {"p": PLATFORM}).rowcount
+        s.execute(text(f"DELETE FROM analysis_results WHERE raw_post_id IN ({ids})"), {"p": PLATFORM})
+        s.execute(text(f"DELETE FROM clean_posts WHERE raw_post_id IN ({ids})"), {"p": PLATFORM})
+        s.execute(text("DELETE FROM raw_posts WHERE platform = :p"), {"p": PLATFORM})
+        s.commit()
+    return n
+
+
+def run(seed: int = 42, days: int = 21,sizes: tuple[int, int, int] = (3000, 600, 1500)) -> dict:
     from security.anonymize import hash_identifier
     from storage.database import SessionLocal
-    from storage.models import RawPost
+    from storage.datasets import PREDICT
+
+    RawPost = PREDICT.RawPost  # luồng giả lập là dữ liệu để DỰ ĐOÁN (menu 2), không phải dữ liệu huấn luyện
 
     gen = Generator(seed)
     SOCIAL_DIR.mkdir(parents=True, exist_ok=True)

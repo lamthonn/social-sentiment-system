@@ -6,7 +6,8 @@
   3. Xu hướng (bước trends): nhãn xu hướng + chiều cảm xúc phát hiện được so với kiểu đã cài cho từng chủ đề.
   4. Bảo mật đầu cuối: nội dung gốc đã mã hóa, không có định danh gốc, không lọt SĐT/email vào văn bản phân tích,
      artifact đang dùng toàn vẹn, artifact bị tráo bị chặn, phân quyền API đúng (gọi thật qua middleware).
-Chạy sau: python -m pipeline simulate && python -m pipeline run   (hoặc clean/predict/trends/monitor)
+Chạy sau: python -m pipeline simulate && python -m pipeline clean --dataset predict && python -m pipeline predict
+          && python -m pipeline trends   (T-53: luồng giả lập nằm ở bộ bảng DỰ ĐOÁN predict_*)
 """
 from __future__ import annotations
 
@@ -25,7 +26,12 @@ from models.sentiment.train import evaluate
 from pipeline import ROOT
 from pipeline.simulate import PLATFORM, SOCIAL_DIR
 from storage.database import SessionLocal
-from storage.models import AnalysisResult, CleanPost, ModelRun, RawPost, Topic
+from storage.datasets import PREDICT
+from storage.models import ModelRun, Topic
+
+# T-53: luồng giả lập ghi vào bộ bảng dự đoán (pipeline/simulate.py), nơi predict/trends/monitor chạy
+RawPost, CleanPost, AnalysisResult = PREDICT.RawPost, PREDICT.CleanPost, PREDICT.AnalysisResult
+RAW_TABLE = RawPost.__tablename__
 
 _PHONE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){8,10}(?!\d)")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -134,11 +140,12 @@ def _security(s) -> tuple[list, list[str]]:
     from storage.models import User
 
     checks = []
-    total, enc = s.execute(text("SELECT count(*), count(*) FILTER (WHERE content LIKE 'enc1:%') FROM raw_posts WHERE platform = :p"),
+    total, enc = s.execute(text(f"SELECT count(*), count(*) FILTER (WHERE content LIKE 'enc1:%') FROM {RAW_TABLE} WHERE platform = :p"),
                            {"p": PLATFORM}).one()
     checks.append(["Nội dung gốc mã hóa khi lưu (T-28)", f"{enc}/{total} bản ghi có tiền tố enc1:", enc == total and total > 0])
-    bad_hash = s.execute(text("SELECT count(*) FROM raw_posts WHERE platform = :p AND author_hash !~ '^[0-9a-f]{64}$'"), {"p": PLATFORM}).scalar()
-    leaked_id = s.execute(text("SELECT count(*) FROM raw_posts WHERE author_hash LIKE '%sim-user%'")).scalar()
+    bad_hash = s.execute(text(f"SELECT count(*) FROM {RAW_TABLE} WHERE platform = :p AND author_hash !~ '^[0-9a-f]{{64}}$'"), {"p": PLATFORM}).scalar()
+    leaked_id = sum(s.execute(text(f"SELECT count(*) FROM {t} WHERE author_hash LIKE '%sim-user%'")).scalar()
+                    for t in ("raw_posts", "predict_raw_posts"))
     checks.append(["Không lưu định danh gốc (QD-02)", f"{bad_hash} hash sai định dạng, {leaked_id} lọt ID gốc", bad_hash == 0 and leaked_id == 0])
     texts = s.scalars(select(CleanPost.clean_text).join(RawPost, RawPost.id == CleanPost.raw_post_id).where(RawPost.platform == PLATFORM)).all()
     pii = sum(bool(_PHONE.search(t) or _EMAIL.search(t)) for t in texts)
