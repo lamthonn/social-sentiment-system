@@ -536,3 +536,13 @@ export const auditApi = {
   list: (p: { page: number; page_size: number; username?: string; action?: string; failed_only?: boolean }) =>
     request<{ items: AuditItem[]; total: number }>(`/audit?${qs(p)}`),
 }
+/** (Nam, T-58) Nội dung một gói đã đóng: các mô hình bên trong. here: same = máy này đã có đúng bản này, conflict = cùng mã khác nội dung, new = chưa có. */
+export interface ExportRunInfo {
+  run_code: string; task: 'sentiment' | 'emotion'; model_key: string; model_name: string; version: number | null; dataset: string
+  accuracy: number; f1_macro: number; f1_social: number | null; created_at: string; files: number; size: number
+  primary: boolean; member: boolean; here: 'same' | 'conflict' | 'new'
+}
+export interface ExportDetail extends Omit<ExportInfo, "runs" | "primary"> { exported_at: string; versions: Record<string, string> | null; runs: ExportRunInfo[] }
+export const exportInfoApi = {
+  get: (name: string) => request<ExportDetail>(`/models/exports/${encodeURIComponent(name)}/info`),
+}

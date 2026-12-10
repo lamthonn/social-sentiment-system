@@ -2,12 +2,12 @@
 //  - Đóng gói: chọn mô hình -> server tạo gói trong data/exports/ -> tải gói về máy (T-58).
 //  - Đẩy lên: chọn / kéo thả gói -> gửi theo từng phần (api.ts) -> server kiểm chữ ký, nhập nền, kiểm định, nạp thử.
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Modal, Popconfirm, Progress, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Descriptions, Modal, Popconfirm, Progress, Space, Spin, Tag, Typography, message } from 'antd'
 import { CloudUploadOutlined, DownloadOutlined, InboxOutlined } from '@ant-design/icons'
-import { exportApi, modelImportApi, type ExportInfo, type ModelRunInfo, type PipelineRunInfo } from './api'
-import DataTable, { textMatch } from './DataTable'
+import { exportApi, exportInfoApi, modelImportApi, type ExportDetail, type ExportInfo, type ExportRunInfo, type ModelRunInfo, type PipelineRunInfo } from './api'
+import DataTable, { textMatch, viewColumn } from './DataTable'
 import FileUploadModal, { fmtBytes } from './FileUploadModal'
-import { TASK_LABEL, fmtTime } from './ui'
+import { TASK_LABEL, fmtTime, pct } from './ui'
 
 const { Text, Paragraph } = Typography
 const MAX_BUNDLE = 4 * 1024 ** 3  // = MAX_TOTAL_BYTES ở models/sentiment/bundle.py
@@ -109,6 +109,7 @@ function ExportModal({ open, runs, onClose }: { open: boolean; runs: ModelRunInf
   const [busy, setBusy] = useState(false)
   const [files, setFiles] = useState<ExportInfo[] | null>(null)
   const [download, setDownload] = useState<{ name: string; percent: number } | null>(null)
+  const [inspect, setInspect] = useState<string | null>(null)
 
   const loadFiles = () => exportApi.list().then(setFiles).catch((e) => { setFiles([]); message.error(e.message) })
   useEffect(() => {
@@ -177,18 +178,74 @@ function ExportModal({ open, runs, onClose }: { open: boolean; runs: ModelRunInf
             { title: 'Tên gói', dataIndex: 'name', render: (v: string) => <Text code>{v}</Text> },
             { title: 'Dung lượng', dataIndex: 'size', align: 'right', render: fmtBytes },
             { title: 'Tạo lúc', dataIndex: 'created_at', render: fmtTime },
-            { title: '', key: 'act', fixed: 'right', render: (_: unknown, r) => (
-              <Space>
-                {download?.name === r.name
-                  ? <Progress type="circle" size={28} percent={download.percent} />
-                  : <Button size="small" icon={<DownloadOutlined />} disabled={!!download} onClick={() => save(r.name)}>Tải về</Button>}
-                <Popconfirm title="Xóa gói này? (không ảnh hưởng mô hình)" okText="Xóa" cancelText="Hủy" onConfirm={() => remove(r.name)}>
-                  <Button size="small" danger disabled={download?.name === r.name}>Xóa</Button>
-                </Popconfirm>
-              </Space>
-            ) },
+            viewColumn<ExportInfo>((r) => setInspect(r.name), {
+              tip: 'Xem các mô hình trong gói',
+              extra: (r) => (
+                <Space>
+                  {download?.name === r.name
+                    ? <Progress type="circle" size={28} percent={download.percent} />
+                    : <Button size="small" icon={<DownloadOutlined />} disabled={!!download} onClick={() => save(r.name)}>Tải về</Button>}
+                  <Popconfirm title="Xóa gói này? (không ảnh hưởng mô hình)" okText="Xóa" cancelText="Hủy" onConfirm={() => remove(r.name)}>
+                    <Button size="small" danger disabled={download?.name === r.name}>Xóa</Button>
+                  </Popconfirm>
+                </Space>
+              ),
+            }),
           ]} />
       </Space>
+      <BundleContentModal name={inspect} onClose={() => setInspect(null)} />
+    </Modal>
+  )
+}
+
+const HERE: Record<ExportRunInfo['here'], { color: string; label: string; tip: string }> = {
+  same: { color: 'green', label: 'máy này đã có', tip: 'Đúng bản này đã có trên máy này - nhập sẽ bỏ qua' },
+  new: { color: 'blue', label: 'chưa có', tip: 'Máy này chưa có - nhập sẽ thêm mới' },
+  conflict: { color: 'red', label: 'trùng mã, khác nội dung', tip: 'Máy này có cùng mã nhưng nội dung khác - nhập sẽ báo lỗi' },
+}
+
+/** (Nam, T-58) Xem trong gói có những mô hình nào (đọc bundle.json đã kiểm chữ ký, không giải nén). */
+function BundleContentModal({ name, onClose }: { name: string | null; onClose: () => void }) {
+  const [data, setData] = useState<ExportDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setData(null); setError(null)
+    if (name) exportInfoApi.get(name).then(setData).catch((e) => setError(e.message))
+  }, [name])
+  return (
+    <Modal open={!!name} onCancel={onClose} footer={null} width={1050} destroyOnHidden title={<Space>Nội dung gói <Text code>{name}</Text></Space>}>
+      {error ? <Alert type="error" showIcon message="Không đọc được gói" description={error} />
+        : !data ? <Spin /> : (
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Descriptions size="small" column={{ xs: 1, md: 3 }} items={[
+            { key: 's', label: 'Dung lượng', children: fmtBytes(data.size) },
+            { key: 'e', label: 'Đóng gói lúc', children: fmtTime(data.exported_at) },
+            { key: 'n', label: 'Số mô hình', children: `${data.runs.length} (${data.runs.filter((r) => r.primary).length} chính, ${data.runs.filter((r) => r.member).length} thành viên ensemble)` },
+            { key: 'sig', label: 'Chữ ký', children: <Tag color="green">hợp lệ (MODEL_SIGNING_KEY của máy này)</Tag> },
+            { key: 'v', label: 'Thư viện máy đóng gói', span: 2, children: Object.entries(data.versions ?? {}).map(([k, v]) => `${k} ${v}`).join(' · ') || '—' },
+          ]} />
+          <DataTable<ExportRunInfo> bordered={false} size="small" rowKey="run_code" dataSource={data.runs} unit="mô hình"
+            description="Mô hình chính được chọn dùng khi nhập có tích &quot;Dùng luôn&quot;; thành viên ensemble được nhập kèm nhưng không được chọn."
+            filters={[
+              { key: 'q', type: 'search', placeholder: 'Tìm mã / tên mô hình', width: 220 },
+              { key: 'task', type: 'select', placeholder: 'Bài toán', options: Object.entries(TASK_LABEL).map(([value, label]) => ({ value, label })) },
+            ]}
+            match={(r, f) => textMatch(f.q, r.run_code, r.model_name) && (!f.task || r.task === f.task)}
+            columns={[
+              { title: 'Mô hình', dataIndex: 'model_name', render: (v: string, r) => <Space direction="vertical" size={0}>
+                <Space size={4} wrap>{v}{r.primary ? <Tag color="geekblue">chính</Tag> : null}{r.member ? <Tag>thành viên ensemble</Tag> : null}</Space>
+                <Text type="secondary" style={{ fontSize: 12 }}>{r.run_code}</Text></Space> },
+              { title: 'Bài toán', dataIndex: 'task', render: (v: string) => TASK_LABEL[v] ?? v },
+              { title: 'Phiên bản', dataIndex: 'version', align: 'center', render: (v: number | null) => (v == null ? '—' : <Tag>v{v}</Tag>) },
+              { title: 'Dữ liệu', dataIndex: 'dataset', render: (v: string) => (v?.includes('+social') ? 'UIT + MXH' : 'UIT') },
+              { title: 'F1 test UIT', dataIndex: 'f1_macro', align: 'right', render: (v: number) => (v == null ? '—' : pct(v)) },
+              { title: 'F1 MXH', dataIndex: 'f1_social', align: 'right', render: (v: number | null) => (v == null ? '—' : pct(v)) },
+              { title: 'Dung lượng', dataIndex: 'size', align: 'right', render: (v: number, r) => <span title={`${r.files} file`}>{fmtBytes(v)}</span> },
+              { title: 'Huấn luyện lúc', dataIndex: 'created_at', render: fmtTime },
+              { title: 'Trên máy này', dataIndex: 'here', render: (v: ExportRunInfo['here']) => <Tag color={HERE[v].color} title={HERE[v].tip}>{HERE[v].label}</Tag> },
+            ]} />
+        </Space>
+      )}
     </Modal>
   )
 }
