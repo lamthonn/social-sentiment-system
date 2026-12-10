@@ -37,7 +37,7 @@ RULES: list[tuple[str, re.Pattern, str | None]] = [(m, re.compile(p), r) for m, 
     ("POST", r"^/labeling/(batches|import|gold)$", "admin"),
     ("POST", r"^/models/import$", "admin"),  # (Nam, T-56) tải lên gói mô hình đã ký
     ("GET|POST|PUT|DELETE", r"^/models/import/uploads(/[0-9a-f]{32}(/finish)?)?$", "admin"),  # (Nam, T-57) tải lên từng phần
-    ("GET|POST|DELETE", r"^/models/exports(/[A-Za-z0-9._-]+\.sssmodel)?$", "admin"),  # (Nam, T-58) đóng gói / tải gói mô hình
+    ("GET|POST|DELETE", r"^/models/exports(/[A-Za-z0-9._-]+\.sssmodel(/info)?)?$", "admin"),  # (Nam, T-58) đóng gói / tải gói mô hình
 ]]
 # xem dữ liệu chi tiết cũng được ghi nhật ký (lưu vết truy cập dữ liệu)
 AUDITED_GET = re.compile(r"^/(posts|analysis/posts|audit|users)")

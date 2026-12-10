@@ -97,7 +97,8 @@ def test_export_routes_admin_only_and_safe_names():
 
     for method, path in [("GET", "/models/exports"), ("POST", "/models/exports"),
                          ("GET", "/models/exports/models-20261208-2205.sssmodel"),
-                         ("DELETE", "/models/exports/models-20261208-2205.sssmodel")]:
+                         ("DELETE", "/models/exports/models-20261208-2205.sssmodel"),
+                         ("GET", "/models/exports/models-20261208-2205.sssmodel/info")]:
         assert required_role(method, path) == (True, "admin"), (method, path)
     assert required_role("GET", "/dashboard/models") == (True, "viewer")
     assert re.match(EXPORT_NAME_RE, "sentiment-visobert-v2-20261118-2308.sssmodel")

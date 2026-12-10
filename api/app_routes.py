@@ -671,6 +671,39 @@ def download_export(name: str, request: Request):
     return FileResponse(f, media_type="application/octet-stream", filename=f.name)
 
 
+@router.get("/models/exports/{name}/info")
+def export_info(name: str):
+    """(Nam, T-58) Nội dung một gói: các mô hình bên trong (đọc bundle.json sau khi kiểm chữ ký, không giải nén)."""
+    import zipfile
+
+    from models.sentiment.bundle import BundleError, read_verified
+    f = _export_file(name)
+    try:
+        meta = read_verified(f)
+    except BundleError as e:
+        raise HTTPException(400, str(e)) from e
+    with zipfile.ZipFile(f) as z:
+        sizes: dict[str, int] = {}
+        for i in z.infolist():
+            parts = i.filename.split("/")
+            if len(parts) == 3 and parts[0] == "runs":
+                sizes[parts[1]] = sizes.get(parts[1], 0) + i.file_size
+    primary = set(meta.get("primary") or [])
+    members = {m for r in meta["runs"] if r.get("model_key") == "ensemble"
+               for m in (json.loads(r["params"]) if isinstance(r.get("params"), str) else r.get("params") or {}).get("members", [])}
+    with SessionLocal() as s:
+        here = {r.run_code: r.artifact_digest for r in s.scalars(select(ModelRun).where(ModelRun.run_code.in_([x["run_code"] for x in meta["runs"]])))}
+    runs = [{"run_code": r["run_code"], "task": r.get("task"), "model_key": r.get("model_key"), "model_name": r.get("model_name"),
+             "version": r.get("version"), "dataset": r.get("dataset"), "accuracy": r.get("accuracy"), "f1_macro": r.get("f1_macro"),
+             "f1_social": r.get("f1_social"), "created_at": r.get("created_at"), "files": len(r.get("files") or {}),
+             "size": sizes.get(r["run_code"], 0), "primary": r["run_code"] in primary if primary else r["run_code"] not in members,
+             "member": r["run_code"] in members,
+             # máy này đã có đúng bản này chưa (nhập lại sẽ bỏ qua) / có cùng mã nhưng khác nội dung (nhập sẽ báo lỗi)
+             "here": "same" if here.get(r["run_code"]) == r.get("artifact_digest") else ("conflict" if r["run_code"] in here else "new")}
+            for r in meta["runs"]]
+    return {**_export_out(f), "exported_at": meta.get("exported_at"), "versions": meta.get("versions"), "runs": runs}
+
+
 @router.delete("/models/exports/{name}")
 def delete_export(name: str, request: Request):
     """(Nam, T-58) Xóa gói đã đóng (không ảnh hưởng mô hình)."""
