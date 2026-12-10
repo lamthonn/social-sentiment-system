@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Alert, Card, Progress, Select, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Card, Progress, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd'
 import { Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
 import { api, type TopicInfo, type TopicsResponse } from './api'
+import DataTable, { textMatch } from './DataTable'
 import { EmptyHint, SENTIMENT_COLOR, SHIFT_TAG, TREND_TAG, fmtTime } from './ui'
 
 const { Text, Paragraph } = Typography
@@ -34,7 +35,9 @@ export default function Trends() {
       {data.run?.source === 'mixed' && <Alert style={{ marginBottom: 16 }} type="info" showIcon
         message="Lượt phân tích cũ, có thể trộn dữ liệu giả lập với dữ liệu thật" description="Chạy lại bước Xu hướng ở mục Pipeline để tách riêng hai nguồn." />}
       {Array.isArray(data.run?.hashtags) && (data.run!.hashtags as unknown[]).length > 0 && (
-        <Table size="small" style={{ marginBottom: 16 }} pagination={false} rowKey="hashtag" title={() => 'Hashtag nổi bật (theo số bài 3 ngày gần nhất)'}
+        <div style={{ marginBottom: 16 }}><DataTable bordered={false} size="small" rowKey="hashtag" title="Hashtag nổi bật (theo số bài 3 ngày gần nhất)" unit="hashtag" pageSize={5}
+          filters={[{ key: 'q', type: 'search', placeholder: 'Tìm hashtag', width: 200 }, { key: 'trend', type: 'select', placeholder: 'Xu hướng', options: Object.keys(TREND_TAG).map((k) => ({ value: k, label: k })), width: 160 }]}
+          match={(r, f) => textMatch(f.q, r.hashtag) && (!f.trend || r.trend_label === f.trend)}
           dataSource={data.run!.hashtags as { hashtag: string; total: number; recent: number; trend_label: string; growth: number; category: string }[]}
           columns={[
             { title: 'Hashtag', dataIndex: 'hashtag', render: (v) => <Tag color="blue">{v}</Tag> },
@@ -42,7 +45,7 @@ export default function Trends() {
             { title: '3 ngày gần nhất', dataIndex: 'recent', align: 'right' },
             { title: 'Tổng', dataIndex: 'total', align: 'right' },
             { title: 'Xu hướng', dataIndex: 'trend_label', render: (v) => <Tag color={TREND_TAG[v]}>{v}</Tag> },
-          ]} />
+          ]} /></div>
       )}
       {!data.topics.length ? (
         <EmptyHint>
@@ -50,8 +53,14 @@ export default function Trends() {
           <br />Cần ít nhất 20 bài/chủ đề thu thập, trải trên ≥ 2 ngày để phân loại xu hướng. Chạy bước <b>Xu hướng</b> ở mục Pipeline.
         </EmptyHint>
       ) : (
-        <Table<TopicInfo>
-          rowKey="id" dataSource={data.topics} pagination={false} size="middle"
+        <DataTable<TopicInfo>
+          bordered={false} title="Chủ đề nổi bật" rowKey="id" dataSource={data.topics} unit="chủ đề"
+          filters={[
+            { key: 'q', type: 'search', placeholder: 'Tìm từ khóa', width: 200 },
+            { key: 'trend', type: 'select', placeholder: 'Xu hướng', options: Object.keys(TREND_TAG).map((k) => ({ value: k, label: <Tag color={TREND_TAG[k]}>{k}</Tag> })), width: 160 },
+            { key: 'shift', type: 'select', placeholder: 'Chiều cảm xúc', options: Object.keys(SHIFT_TAG).map((k) => ({ value: k, label: <Tag color={SHIFT_TAG[k]}>{k}</Tag> })), width: 170 },
+          ]}
+          match={(r, f) => textMatch(f.q, r.keywords) && (!f.trend || r.trend_label === f.trend) && (!f.shift || r.sentiment_shift === f.shift)}
           columns={[
             { title: 'Chủ đề thu thập', dataIndex: 'category', width: 150, render: (v) => <Tag>{v}</Tag> },
             { title: 'Từ khóa đại diện', dataIndex: 'keywords', render: (v: string) => v.split(', ').map((k) => <Tag key={k} bordered={false} color="blue">{k}</Tag>) },

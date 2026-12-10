@@ -172,6 +172,16 @@ def _selected(s, task: str) -> ModelRun | None:
     return s.scalars(select(ModelRun).where(ModelRun.task == task, ModelRun.selected.is_(True))).first()
 
 
+def _view_run(s, task: str, run_code: str | None) -> ModelRun | None:
+    """(Nam, T-58) Mô hình để xem kết quả: run_code chỉ định (đã chạy dự đoán bằng mô hình đó) hoặc mô hình đang dùng."""
+    if not run_code:
+        return _selected(s, task)
+    run = s.scalars(select(ModelRun).where(ModelRun.run_code == run_code, ModelRun.task == task)).first()
+    if run is None:
+        raise HTTPException(404, f"Không có mô hình {task} {run_code}")
+    return run
+
+
 def _model_name(run: ModelRun | None) -> str:
     return f"{run.model_key}:{run.run_code}"[:64] if run else "-"
 
@@ -182,13 +192,14 @@ def _usable(q):
 
 @router.get("/dashboard/summary")
 def dashboard(request: Request, days: int = Query(30, ge=1, le=365), category: str | None = None,
-              source: str = Query("real", pattern="^(real|sim|all)$")):
+              source: str = Query("real", pattern="^(real|sim|all)$"),
+              sentiment_run: str | None = None, emotion_run: str | None = None):
     # source: real = chỉ dữ liệu thu thập thật (mặc định), sim = chỉ dữ liệu giả lập, all = cả hai
     from pipeline import SIM_PLATFORM
     with SessionLocal() as s:
         when = func.coalesce(RawPost.posted_at, RawPost.collected_at)
         since = datetime.utcnow() - timedelta(days=days)
-        sel = {t: _selected(s, t) for t in ("sentiment", "emotion")}
+        sel = {"sentiment": _view_run(s, "sentiment", sentiment_run), "emotion": _view_run(s, "emotion", emotion_run)}
 
         def by_source(q):
             if source == "real":
@@ -235,15 +246,31 @@ def dashboard(request: Request, days: int = Query(30, ge=1, le=365), category: s
         }
 
 
+@router.get("/dashboard/models")
+def predicted_models():
+    """(Nam, T-58) Các mô hình đã có kết quả dự đoán trên bộ dữ liệu dự đoán (để chọn xem kết quả theo mô hình)."""
+    with SessionLocal() as s:
+        counts = dict(s.execute(select(AnalysisResult.model_name, func.count()).group_by(AnalysisResult.model_name)).all())
+        out = []
+        for r in s.scalars(select(ModelRun).order_by(ModelRun.task, ModelRun.created_at.desc())):
+            n = counts.get(_model_name(r))
+            if n or r.selected:
+                out.append({"run_code": r.run_code, "task": r.task, "model_name": r.model_name, "version": r.version,
+                            "selected": r.selected, "predicted": n or 0})
+        return out
+
+
 # ===================== Dữ liệu đã phân tích =====================
 
 @router.get("/analysis/posts")
 def analysis_posts(request: Request, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                    q: str | None = None, category: str | None = None, platform: str | None = None,
-                   sentiment: str | None = None, emotion: str | None = None, include_spam: bool = False):
+                   sentiment: str | None = None, emotion: str | None = None, include_spam: bool = False,
+                   sentiment_run: str | None = None, emotion_run: str | None = None):
     is_admin = _user(request).get("role") == "admin"
     with SessionLocal() as s:
-        sel = {t: _model_name(_selected(s, t)) for t in ("sentiment", "emotion")}
+        sel = {"sentiment": _model_name(_view_run(s, "sentiment", sentiment_run)),
+               "emotion": _model_name(_view_run(s, "emotion", emotion_run))}
         sa, ea = aliased(AnalysisResult), aliased(AnalysisResult)
         query = (select(RawPost, CleanPost, sa.sentiment_label, sa.sentiment_score, ea.sentiment_label, ea.sentiment_score)
                  .outerjoin(CleanPost, CleanPost.raw_post_id == RawPost.id)
@@ -570,6 +597,88 @@ def upload_cancel(upload_id: str):
     return {"deleted": upload_id}
 
 
+# ----- (Nam, T-58) Đóng gói mô hình thành .sssmodel từ webapp (như `bundle export`), tải gói về để đẩy lên server khác -----
+
+EXPORTS_DIR = DATA_DIR / "exports"
+EXPORT_NAME_RE = r"^[A-Za-z0-9._-]{1,120}\.sssmodel$"
+_export_lock = threading.Lock()
+
+
+class ExportIn(BaseModel):
+    run_codes: list[str] = Field(default_factory=list, max_length=50)
+    selected: bool = False  # true = gộp mọi mô hình đang dùng (như --selected)
+
+
+def _export_out(f) -> dict:
+    st = f.stat()
+    return {"name": f.name, "size": st.st_size, "created_at": datetime.utcfromtimestamp(st.st_mtime).isoformat(timespec="seconds")}
+
+
+def _export_file(name: str):
+    import re
+    if not re.match(EXPORT_NAME_RE, name):
+        raise HTTPException(400, "Tên gói không hợp lệ")
+    f = EXPORTS_DIR / name
+    if not f.is_file():
+        raise HTTPException(404, "Không có gói này")
+    return f
+
+
+@router.get("/models/exports")
+def list_exports():
+    """(Nam, T-58) Các gói đã đóng trong data/exports/, mới nhất trước."""
+    if not EXPORTS_DIR.is_dir():
+        return []
+    files = sorted(EXPORTS_DIR.glob("*.sssmodel"), key=lambda f: f.stat().st_mtime, reverse=True)
+    return [_export_out(f) for f in files]
+
+
+@router.post("/models/exports", status_code=201)
+async def create_export(body: ExportIn, request: Request):
+    """(Nam, T-58) Đóng gói các mô hình chọn (ensemble tự kéo theo thành viên), ký bằng MODEL_SIGNING_KEY."""
+    import asyncio
+
+    from models.sentiment.bundle import RUN_CODE_RE, BundleError, export, read_verified
+    codes = list(dict.fromkeys(body.run_codes))
+    if body.selected:
+        with SessionLocal() as s:
+            codes += [c for c in s.scalars(select(ModelRun.run_code).where(ModelRun.selected.is_(True)).order_by(ModelRun.task))
+                      if c not in codes]
+    if not codes:
+        raise HTTPException(400, "Chưa chọn mô hình nào để đóng gói")
+    bad = [c for c in codes if not RUN_CODE_RE.match(c)]
+    if bad:
+        raise HTTPException(400, f"Mã lần huấn luyện không hợp lệ: {bad[:3]}")
+    if not _export_lock.acquire(blocking=False):
+        raise HTTPException(409, "Đang đóng gói một gói khác - thử lại sau")
+    try:
+        path = await asyncio.to_thread(export, codes)  # vài chục giây với gói ~1 GB (băm SHA-256 + ghi zip)
+        meta = read_verified(path)
+    except BundleError as e:
+        raise HTTPException(400, str(e)) from e
+    finally:
+        _export_lock.release()
+    audit(_user(request)["username"], "model-export", f"{path.name}: {', '.join(codes)}", _ip(request))
+    return {**_export_out(path), "primary": meta.get("primary"), "runs": [r["run_code"] for r in meta["runs"]]}
+
+
+@router.get("/models/exports/{name}")
+def download_export(name: str, request: Request):
+    """(Nam, T-58) Tải gói về máy (ghi nhật ký vì gói chứa toàn bộ mô hình)."""
+    from fastapi.responses import FileResponse
+    f = _export_file(name)
+    audit(_user(request)["username"], "model-export-download", f.name, _ip(request))
+    return FileResponse(f, media_type="application/octet-stream", filename=f.name)
+
+
+@router.delete("/models/exports/{name}")
+def delete_export(name: str, request: Request):
+    """(Nam, T-58) Xóa gói đã đóng (không ảnh hưởng mô hình)."""
+    _export_file(name).unlink()
+    audit(_user(request)["username"], "model-export-delete", name, _ip(request))
+    return {"deleted": name}
+
+
 @router.get("/models/selections")
 def model_selections(task: str | None = None, limit: int = Query(50, ge=1, le=200)):
     """(Nam, T-34) Lịch sử đổi mô hình đang dùng (mới nhất trước)."""
@@ -616,6 +725,8 @@ class RunIn(BaseModel):
     extra: str | None = None  # (Nam, T-34) "social" = ghép tập MXH vào train (--extra social)
     all: bool | None = None  # (Nam, T-34) assess --all
     dataset: Literal["train", "predict"] | None = None  # (Lâm, T-53) bộ dữ liệu cho collect/clean/predict
+    sentiment_run: str | None = Field(None, max_length=64)  # (Nam, T-58) predict/run bằng mô hình khác mô hình đang dùng
+    emotion_run: str | None = Field(None, max_length=64)
 
 
 @router.get("/pipeline/runs")
@@ -671,6 +782,14 @@ def run_step(body: RunIn, request: Request):
         if body.all:
             args.append("--all")
         key = "train"
+    if body.step in ("predict", "run"):  # (Nam, T-58) chọn mô hình cho lượt dự đoán; không chọn = mô hình đang dùng
+        with SessionLocal() as s:
+            for task, code in (("sentiment", body.sentiment_run), ("emotion", body.emotion_run)):
+                if not code:
+                    continue
+                if s.scalars(select(ModelRun.id).where(ModelRun.run_code == code, ModelRun.task == task)).first() is None:
+                    raise HTTPException(400, f"Không có mô hình {task} {code}")
+                args += [f"--{task}-run", code]
     with _lock:
         p = _procs.get(key)
         if p and p.poll() is None:

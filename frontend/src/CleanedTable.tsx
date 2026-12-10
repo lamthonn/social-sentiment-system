@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Space, Tag, Typography, message } from 'antd'
 import { api, type CleanPost, type Dataset } from './api'
+import DataTable from './DataTable'  // (Nam, T-58) bảng dùng chung
 import { fmtTime } from './ui'
 
 const { Text } = Typography
@@ -30,15 +31,10 @@ export default function CleanedTable({ dataset, reloadKey = 0 }: { dataset: Data
   }, [page, pageSize, dataset, flag, reloadKey])
 
   return (
-    <div>
-      <Space style={{ marginBottom: 12 }}>
-        <Text>Lọc:</Text>
-        <Select allowClear style={{ width: 320 }} placeholder="Tất cả bài đã làm sạch" value={flag} options={FLAGS}
-          onChange={(v) => { setPage(1); setFlag(v) }} />
-      </Space>
-      <Table<CleanPost> rowKey="id" dataSource={data} loading={loading} scroll={{ x: true }}
-        pagination={{ current: page, pageSize, total, showSizeChanger: true, showTotal: (t) => `${t} bài`,
-          onChange: (p, ps) => { setPage(p); setPageSize(ps) } }}
+    <DataTable<CleanPost> bordered={false} rowKey="id" dataSource={data} loading={loading} unit="bài"
+        server={{ total, page, pageSize, onChange: (p, ps) => { setPage(p); setPageSize(ps) } }}
+        filterValues={{ flag }} onFiltersChange={(f) => { setPage(1); setFlag(f.flag as string | undefined) }}
+        filters={[{ key: 'flag', type: 'select', placeholder: 'Tất cả bài đã làm sạch', options: FLAGS, width: 320 }]}
         columns={[
           { title: 'Nền tảng', dataIndex: 'platform', width: 100, render: (v: string) => <Tag color={v === 'youtube' ? 'red' : 'geekblue'}>{v}</Tag> },
           { title: 'Chủ đề', dataIndex: 'category', width: 140, render: (v: string | null) => (v ? <Tag>{v}</Tag> : <Text type="secondary">—</Text>) },
@@ -52,6 +48,5 @@ export default function CleanedTable({ dataset, reloadKey = 0 }: { dataset: Data
           ) },
           { title: 'Làm sạch lúc', dataIndex: 'processed_at', width: 170, render: fmtTime },
         ]} />
-    </div>
   )
 }

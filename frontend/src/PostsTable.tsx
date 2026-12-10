@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Select, Space, Table, Tag, Typography, message } from 'antd'
-import type { TablePaginationConfig } from 'antd/es/table'
+import { Tag, Typography, message } from 'antd'
 import { api, type Dataset, type RawPost } from './api'
 import CleanDataButton from './CleanDataButton'
+import DataTable from './DataTable'  // (Nam, T-58) bảng dùng chung
 
 const { Text } = Typography
 
@@ -84,61 +84,27 @@ export default function PostsTable({ dataset = 'train' }: { dataset?: Dataset })
     },
   ]
 
-  const pagination: TablePaginationConfig = {
-    current: page,
-    pageSize,
-    total,
-    showSizeChanger: true,
-    showTotal: (t) => `${t} bài`,
-    onChange: (newPage, newPageSize) => {
-      setPage(newPage)
-      setPageSize(newPageSize)
-    },
-  }
-
   return (
-    <div>
-      <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-        Chỉ hiện bài chưa làm sạch. Sau khi làm sạch, bài chuyển sang mục Làm sạch của cùng menu.
-      </Text>
-      <Space style={{ marginBottom: 16 }}>
-        <Text>Lọc nền tảng:</Text>
-        <Select
-          allowClear
-          style={{ width: 160 }}
-          placeholder="Tất cả"
-          value={platform}
-          onChange={(value) => {
-            setPage(1)
-            setPlatform(value)
-          }}
-          options={[
-            { value: 'youtube', label: 'YouTube' },
-            { value: 'tiktok', label: 'TikTok' },
-          ]}
-        />
-        <Text>Lọc chủ đề:</Text>
-        <Select
-          allowClear
-          style={{ width: 200 }}
-          placeholder="Tất cả"
-          value={category}
-          onChange={(value) => {
-            setPage(1)
-            setCategory(value)
-          }}
-          options={categoryOptions.map((c) => ({ value: c, label: c }))}
-        />
-        <CleanDataButton dataset={dataset} pending={total} onDone={() => { setPage(1); setReloadKey((k) => k + 1) }} />
-      </Space>
-      <Table
-        rowKey="id"
-        columns={columns}
-        dataSource={data}
-        loading={loading}
-        pagination={pagination}
-        scroll={{ x: true }}
-      />
-    </div>
+    <DataTable<RawPost>
+      bordered={false}
+      rowKey="id"
+      columns={columns}
+      dataSource={data}
+      loading={loading}
+      unit="bài"
+      description="Chỉ hiện bài chưa làm sạch. Sau khi làm sạch, bài chuyển sang mục Làm sạch của cùng menu."
+      server={{ total, page, pageSize, onChange: (newPage, newPageSize) => { setPage(newPage); setPageSize(newPageSize) } }}
+      filterValues={{ platform, category }}
+      onFiltersChange={(f) => {
+        setPage(1)
+        setPlatform(f.platform as string | undefined)
+        setCategory(f.category as string | undefined)
+      }}
+      filters={[
+        { key: 'platform', type: 'select', placeholder: 'Nền tảng: tất cả', width: 170, options: [{ value: 'youtube', label: 'YouTube' }, { value: 'tiktok', label: 'TikTok' }] },
+        { key: 'category', type: 'select', placeholder: 'Chủ đề: tất cả', width: 200, options: categoryOptions.map((c) => ({ value: c, label: c })) },
+      ]}
+      toolbar={<CleanDataButton dataset={dataset} pending={total} onDone={() => { setPage(1); setReloadKey((k) => k + 1) }} />}
+    />
   )
 }

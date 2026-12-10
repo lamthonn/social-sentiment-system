@@ -35,6 +35,9 @@ def main() -> None:
         if name in ("collect", "clean", "predict"):  # T-53: hai bộ dữ liệu; mặc định như trước T-53 (collect/clean = train)
             p.add_argument("--dataset", choices=("train", "predict"), default="predict" if name == "predict" else "train",
                            help="bộ dữ liệu: train (menu 1) hoặc predict (menu 2)")
+        if name in ("predict", "run"):  # (Nam, T-58) chạy dự đoán bằng mô hình khác mô hình đang dùng
+            p.add_argument("--sentiment-run", help="run_code mô hình quan điểm (mặc định: mô hình đang dùng)")
+            p.add_argument("--emotion-run", help="run_code mô hình cảm xúc (mặc định: mô hình đang dùng)")
     p = sub.add_parser("datasets")
     p.add_argument("--by", default="cli")
     p = sub.add_parser("train")
@@ -196,13 +199,20 @@ def main() -> None:
         # `run` = chuỗi của menu 2 (dữ liệu dự đoán): thu thập -> làm sạch -> dự đoán -> xu hướng -> giám sát
         steps.step_collect(args.by, "predict")
         steps.step_clean(args.by, "predict")
-        steps.step_predict(args.by, "predict")
+        steps.step_predict(args.by, "predict", _chosen_runs(args))
         steps.step_trends(args.by)
         steps.step_monitor(args.by)
-    elif args.cmd in ("collect", "clean", "predict"):
+    elif args.cmd == "predict":
+        steps.step_predict(args.by, args.dataset, _chosen_runs(args))
+    elif args.cmd in ("collect", "clean"):
         getattr(steps, f"step_{args.cmd}")(args.by, args.dataset)
     else:
         getattr(steps, f"step_{args.cmd}")(args.by)
+
+
+def _chosen_runs(args) -> dict[str, str]:
+    """(Nam, T-58) --sentiment-run / --emotion-run -> {task: run_code}; task không chỉ định dùng mô hình đang dùng."""
+    return {t: c for t, c in (("sentiment", args.sentiment_run), ("emotion", args.emotion_run)) if c}
 
 
 if __name__ == "__main__":
