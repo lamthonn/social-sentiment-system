@@ -454,3 +454,85 @@ export const modelImportApi = {
   /** Lượt nhập gần nhất (bước model-import trong pipeline_runs). */
   lastRun: () => request<PipelineRunsResponse>(`/pipeline/runs?${qs({ page: 1, step: 'model-import' })}`),
 }
+
+// (Nam, T-58) đóng gói mô hình (.sssmodel) từ webapp, chạy dự đoán bằng mô hình chọn, xem kết quả theo mô hình
+export interface ExportInfo { name: string; size: number; created_at: string; primary?: string[]; runs?: string[] }
+export interface PredictedModel {
+  run_code: string; task: 'sentiment' | 'emotion'; model_name: string; version: number | null; selected: boolean; predicted: number
+}
+/** Mô hình để xem kết quả / chạy dự đoán; bỏ trống = mô hình đang dùng. */
+export interface ModelChoice { sentiment_run?: string; emotion_run?: string }
+export interface RunStepBody { sentiment_run?: string; emotion_run?: string }
+export interface AnalysisQuery { sentiment_run?: string; emotion_run?: string }
+
+type SaveHandle = { createWritable: () => Promise<{ write: (d: Uint8Array) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }> }
+type SavePicker = (o: { suggestedName: string }) => Promise<SaveHandle>
+
+export const exportApi = {
+  list: () => request<ExportInfo[]>('/models/exports'),
+  create: (run_codes: string[], selected = false) =>
+    request<ExportInfo>('/models/exports', { method: 'POST', body: JSON.stringify({ run_codes, selected }) }),
+  remove: (name: string) => request<{ deleted: string }>(`/models/exports/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  /** Tải gói về máy. Trình duyệt có showSaveFilePicker (Chrome/Edge, https) thì ghi thẳng ra đĩa theo luồng,
+   *  không giữ cả gói ~1 GB trong RAM; trình duyệt khác thì gom thành Blob rồi tải. Trả false nếu người dùng hủy. */
+  download: async (name: string, onProgress?: (percent: number) => void): Promise<boolean> => {
+    const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker
+    let handle: SaveHandle | null = null
+    if (picker) {
+      try { handle = await picker({ suggestedName: name }) } catch { return false }  // hộp thoại lưu phải mở ngay khi bấm
+    }
+    const res = await fetch(`${BASE_URL}/models/exports/${encodeURIComponent(name)}`,
+      { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} })
+    if (!res.ok || !res.body) {
+      let detail = ''
+      try { detail = (await res.json()).detail } catch { /* không phải JSON */ }
+      throw new ApiError(res.status, detail || `Tải gói thất bại (${res.status})`)
+    }
+    const total = Number(res.headers.get('content-length') || 0)
+    const reader = res.body.getReader()
+    let got = 0
+    if (handle) {
+      const w = await handle.createWritable()
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          await w.write(value)
+          got += value.length
+          if (total) onProgress?.(Math.floor((got / total) * 100))
+        }
+        await w.close()
+      } catch (e) { await w.abort().catch(() => {}); throw e }
+      return true
+    }
+    const parts: Uint8Array[] = []
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(value)
+      got += value.length
+      if (total) onProgress?.(Math.floor((got / total) * 100))
+    }
+    const url = URL.createObjectURL(new Blob(parts as BlobPart[], { type: 'application/octet-stream' }))
+    const a = Object.assign(document.createElement('a'), { href: url, download: name })
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    return true
+  },
+}
+
+export const predictApi = {
+  /** Các mô hình đã có kết quả dự đoán (và mô hình đang dùng). */
+  models: () => request<PredictedModel[]>('/dashboard/models'),
+  summary: (days: number, category: string | undefined, source: DataSource, choice: ModelChoice) =>
+    request<DashboardSummary>(`/dashboard/summary?${qs({ days, category, source, ...choice })}`),
+}
+/** Lịch sử chạy pipeline có phân trang + lọc bước (dùng cho DataTable). */
+export const runsApi = {
+  list: (p: { page: number; page_size: number; step?: string; dataset?: Dataset }) => request<PipelineRunsResponse>(`/pipeline/runs?${qs(p)}`),
+}
+/** Nhật ký truy cập có chọn số dòng/trang (dùng cho DataTable). */
+export const auditApi = {
+  list: (p: { page: number; page_size: number; username?: string; action?: string; failed_only?: boolean }) =>
+    request<{ items: AuditItem[]; total: number }>(`/audit?${qs(p)}`),
+}

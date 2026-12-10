@@ -332,6 +332,7 @@ python -m pipeline train --task sentiment|emotion --model tfidf-lr|tfidf-svm|bil
 python -m pipeline collect|clean [--dataset train|predict]  # thu thập / làm sạch một bộ dữ liệu (mặc định train)
 python -m pipeline predict|trends|monitor                   # dự đoán / xu hướng / giám sát (bộ predict)
 python -m pipeline run                      # chuỗi menu 2 trên bộ predict: 5 bước
+python -m pipeline predict --sentiment-run <mã> [--emotion-run <mã>]   # (T-58) dự đoán bằng mô hình khác mô hình đang dùng (cũng nhận ở run); kết quả lưu riêng theo mô hình
 python -m pipeline select --task sentiment --run-code <mã>  # chọn tay một mô hình (phải qua cổng kiểm định, hoặc --force)
 python -m pipeline select --task sentiment --auto           # bỏ ghim, về chọn tự động
 python -m pipeline train ... --extra social                 # huấn luyện UIT + dữ liệu MXH (thích nghi miền)
@@ -361,10 +362,10 @@ Giao diện chia hai menu cha, mỗi menu một pipeline và một bộ dữ li�
 | 1 · Tạo model | Thu thập | Job thu thập dữ liệu train, có nút tắt và số bình luận mục tiêu (đạt thì job tự tắt); nút "Thu thập ngay"; từ khóa, kênh, video theo dõi; tab Video; dữ liệu thô chưa làm sạch (chỉ quản trị) | Phân tích viên trở lên |
 | | Làm sạch | Nút "Làm sạch dữ liệu" (liệt kê các bước, chạy bước clean), kết quả lượt gần nhất, danh sách bài đã làm sạch kèm cờ spam/trùng/ngôn ngữ | Phân tích viên trở lên |
 | | Training | Tab Gán nhãn (độc lập, sửa nhãn của mình, tiến độ, kappa; quản trị: tạo đợt, nhập CSV, dựng tập vàng; có hiện tiêu đề video làm ngữ cảnh); tab Huấn luyện (chỉ quản trị) | Gán nhãn: phân tích viên trở lên |
-| | Danh sách model | Các lần huấn luyện, train lúc nào, mô hình đang dùng, chọn mô hình, thực nghiệm bổ sung | Xem: mọi vai trò; chọn: quản trị |
+| | Danh sách model | Trên cùng: đóng gói mô hình thành `.sssmodel` và tải về, đẩy gói lên (quản trị). Tab Quan điểm 3 lớp / Cảm xúc 7 nhãn: bảng cha-con (họ mô hình → các phiên bản), lọc, phân trang, icon mắt xem chi tiết (chỉ số, cổng kiểm định, ma trận nhầm lẫn, tham số), chọn mô hình, nút xem lịch sử đổi mô hình. Tab Thực nghiệm khoa học: câu hỏi nghiên cứu, phương pháp, kết quả chính, bảng số liệu | Xem: mọi vai trò; chọn, đóng gói, đẩy: quản trị |
 | 2 · Dự đoán | Thu thập | Như trên nhưng thu liên tục, vào bộ dữ liệu dự đoán | Phân tích viên trở lên |
 | | Làm sạch | Như trên, trên bộ dữ liệu dự đoán | Phân tích viên trở lên |
-| | Dự đoán | Tổng quan cảm xúc, Xu hướng, Bài đã phân tích (đã che PII), Chạy dự đoán (chuỗi 5 bước) | Tổng quan và Xu hướng: mọi vai trò; còn lại: phân tích viên trở lên |
+| | Dự đoán | Tổng quan cảm xúc, Xu hướng, Bài đã phân tích (đã che PII), Chạy dự đoán (chuỗi 5 bước, chọn mô hình mặc định hoặc mô hình khác). Ô "Xem kết quả của mô hình" đổi kết quả hiển thị sang mô hình đã chạy dự đoán. Kết quả từng lượt chạy xem bằng modal, hiển thị bằng nhãn | Tổng quan và Xu hướng: mọi vai trò; còn lại: phân tích viên trở lên |
 | | Người dùng và nhật ký | Tài khoản, nhật ký truy cập | Quản trị |
 
 Giao diện lưu JWT trong `sessionStorage`; mã 401 phát sự kiện `sss-logout`. Vite chuyển `/api/*` sang `localhost:8000`. Kiểu dữ liệu phản hồi được khai báo tay trong `frontend/src/api.ts`.
@@ -390,7 +391,8 @@ python -m models.sentiment.bundle export --run-code sentiment-visobert-v2-202611
 # cách 1 - lệnh push (nên dùng, T-57): chia phần 8 MB, 4 luồng song song, tự thử lại; đứt mạng thì chạy lại đúng lệnh để tải tiếp
 python -m models.sentiment.bundle push data/exports/sentiment-visobert-v2-20261118-2308.sssmodel --url http://sss.codestech.site --user <admin> [--select]
 
-# cách 2 - webapp: trang Mô hình -> "Đẩy mô hình từ máy khác lên" (quản trị), cùng cơ chế chia phần; dừng giữa chừng thì chọn lại đúng file để tải tiếp
+# (T-58) hoặc đóng gói ngay trên webapp máy huấn luyện: Danh sách model -> "Đóng gói mô hình" -> chọn mô hình -> Đóng gói -> Tải về
+# cách 2 - webapp: Danh sách model -> "Đẩy mô hình lên" (quản trị): chọn hoặc kéo thả gói, cùng cơ chế chia phần; dừng giữa chừng thì chọn lại đúng file để tải tiếp
 
 # cách 3 - qua SSH (khi không vào được webapp)
 scp data/exports/sentiment-visobert-v2-20261118-2308.sssmodel <server>:/tmp/

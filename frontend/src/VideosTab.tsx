@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Descriptions, Drawer, Input, List, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
-import type { TablePaginationConfig } from 'antd/es/table'
+import { Descriptions, Drawer, List, Space, Spin, Tag, Typography, message } from 'antd'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
 import { api, type Dataset, type VideoDetail, type VideoInfo } from './api'
+import DataTable from './DataTable'  // (Nam, T-58) bảng dùng chung
 
 const { Text, Link } = Typography
 
@@ -134,34 +134,29 @@ export default function VideosTab({ dataset = 'train' }: { dataset?: Dataset }) 
 
   return (
     <div>
-      <Space style={{ marginBottom: 16 }} wrap>
-        <Input.Search
-          allowClear
-          placeholder="Tìm theo tiêu đề hoặc kênh"
-          style={{ width: 300 }}
-          onSearch={(v) => { setPage(1); setQ(v) }}
-        />
-        <Select
-          value={sort}
-          style={{ width: 200 }}
-          onChange={(v) => { setPage(1); setSort(v) }}
-          options={[
-            { value: 'views', label: 'Nhiều lượt xem nhất' },
-            { value: 'likes', label: 'Nhiều lượt thích nhất' },
-            { value: 'comments', label: 'Nhiều bình luận nhất' },
-            { value: 'published', label: 'Mới đăng nhất' },
-          ]}
-        />
-        <Text type="secondary">{total} video · số liệu là lần chụp gần nhất</Text>
-      </Space>
-      <Table
+      <DataTable<VideoInfo>
+        bordered={false}
         rowKey="video_id"
-        size="middle"
         loading={loading}
         dataSource={data}
         columns={columns}
-        pagination={{ current: page, pageSize, total, showSizeChanger: true, showTotal: (t) => `${t} video` }}
-        onChange={(p: TablePaginationConfig) => { setPage(p.current ?? 1); setPageSize(p.pageSize ?? 20) }}
+        unit="video"
+        description="Số liệu là lần chụp gần nhất. Bấm tiêu đề để xem chi tiết video."
+        server={{ total, page, pageSize, onChange: (p, ps) => { setPage(p); setPageSize(ps) } }}
+        filterValues={{ q, sort }}
+        onFiltersChange={(f) => { setPage(1); setQ((f.q as string | undefined) ?? ''); setSort((f.sort as string | undefined) ?? 'views') }}
+        filters={[
+          { key: 'q', type: 'search', placeholder: 'Tìm theo tiêu đề hoặc kênh', width: 300 },
+          {
+            key: 'sort', type: 'select', placeholder: 'Sắp xếp', width: 200, allowClear: false,
+            options: [
+              { value: 'views', label: 'Nhiều lượt xem nhất' },
+              { value: 'likes', label: 'Nhiều lượt thích nhất' },
+              { value: 'comments', label: 'Nhiều bình luận nhất' },
+              { value: 'published', label: 'Mới đăng nhất' },
+            ],
+          },
+        ]}
       />
       <VideoDrawer videoId={selected} dataset={dataset} onClose={() => setSelected(null)} />
     </div>

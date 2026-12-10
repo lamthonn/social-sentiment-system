@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, Checkbox, InputNumber, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd'
-import { api, modelApi, type PipelineRunInfo, type PipelineRunsResponse, type RunStepBody } from './api'
+import { Button, Card, Checkbox, InputNumber, Popconfirm, Select, Space, Tag, Typography, message } from 'antd'
+import { modelApi, runsApi, type PipelineRunInfo, type PipelineRunsResponse, type RunStepBody } from './api'
+import DataTable, { viewColumn } from './DataTable'
+import { RunSummary } from './Pipeline'
+import { RunInfoModal, duration } from './RunInfo'
 import { RUN_STATUS, STEP_LABEL, fmtTime } from './ui'
 
 const { Text, Paragraph } = Typography
@@ -9,7 +12,9 @@ const { Text, Paragraph } = Typography
 export default function TrainCard() {
   const [data, setData] = useState<PipelineRunsResponse | null>(null)
   const [train, setTrain] = useState({ task: 'sentiment', model: 'tfidf-lr', epochs: 4, social: true })
-  const load = useCallback(() => api.pipelineRuns(1, 'train').then(setData).catch((e) => message.error(e.message)), [])
+  const [paging, setPaging] = useState({ page: 1, page_size: 10 })
+  const [view, setView] = useState<PipelineRunInfo | null>(null)
+  const load = useCallback(() => runsApi.list({ ...paging, step: 'train' }).then(setData).catch((e) => message.error(e.message)), [paging])
 
   useEffect(() => { load() }, [load])
   useEffect(() => { // tự làm mới khi có bước đang chạy
@@ -56,18 +61,21 @@ export default function TrainCard() {
             Huấn luyện, kết hợp và chấm lại dùng chung GPU nên chạy lần lượt từng việc. Chọn phiên bản đang dùng ở trang Mô hình.
           </Paragraph>
         </Card>
-      <Card title="Lịch sử huấn luyện" size="small">
-        <Table<PipelineRunInfo>
-          rowKey="id" dataSource={data?.items} loading={!data} size="middle" pagination={false}
-          expandable={{ expandedRowRender: (r) => <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12 }}>{typeof r.info === 'string' ? r.info : JSON.stringify(r.info, null, 2)}</pre> }}
-          columns={[
-            { title: '#', dataIndex: 'id', width: 60 },
-            { title: 'Trạng thái', dataIndex: 'status', render: (v) => <Tag color={RUN_STATUS[v]?.color}>{RUN_STATUS[v]?.label ?? v}</Tag> },
-            { title: 'Bắt đầu', dataIndex: 'started_at', render: fmtTime },
-            { title: 'Người chạy', dataIndex: 'triggered_by' },
-          ]}
-        />
-      </Card>
+      <DataTable<PipelineRunInfo>
+        title="Lịch sử huấn luyện" rowKey="id" dataSource={data?.items} loading={!data} unit="lượt"
+        server={{ total: data?.total ?? 0, page: paging.page, pageSize: paging.page_size, onChange: (page, page_size) => setPaging({ page, page_size }) }}
+        columns={[
+          { title: '#', dataIndex: 'id', width: 70 },
+          { title: 'Bài toán', dataIndex: 'step', render: (v: string) => STEP_LABEL[v] ?? v },
+          { title: 'Trạng thái', dataIndex: 'status', render: (v: string) => <Tag color={RUN_STATUS[v]?.color}>{RUN_STATUS[v]?.label ?? v}</Tag> },
+          { title: 'Mô hình tạo ra', key: 'sum', render: (_: unknown, r) => <RunSummary r={r} /> },
+          { title: 'Bắt đầu', dataIndex: 'started_at', render: fmtTime },
+          { title: 'Thời lượng', key: 'dur', render: (_: unknown, r) => duration(r) },
+          { title: 'Người chạy', dataIndex: 'triggered_by' },
+          viewColumn<PipelineRunInfo>(setView, { tip: 'Xem kết quả huấn luyện' }),
+        ]}
+      />
+      <RunInfoModal run={view} onClose={() => setView(null)} />
     </Space>
   )
 }

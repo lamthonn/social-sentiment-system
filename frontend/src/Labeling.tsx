@@ -2,9 +2,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Alert, Button, Card, Checkbox, Descriptions, Form, InputNumber, Progress, Radio, Segmented, Select, Space, Statistic,
-  Table, Tabs, Tag, Typography, Upload, message,
+  Tabs, Tag, Typography, Upload, message,
 } from 'antd'
 import { api, labelingApi, type GoldResult, type LabelImportReport, type LabelNext, type LabelStats, type LabelTask, type LabelHistoryItem, type UserInfo } from './api'
+import DataTable, { textMatch } from './DataTable'
 import { EMOTION_COLOR, EmptyHint, SENTIMENT_COLOR, fmtTime, pct } from './ui'
 
 const { Text, Paragraph } = Typography
@@ -116,7 +117,9 @@ function History({ task }: { task: LabelTask }) {
   }
   return (
     <Card>
-      <Table<LabelHistoryItem> rowKey="item_id" loading={!rows} dataSource={rows ?? []} pagination={false} size="small"
+      <DataTable<LabelHistoryItem> bordered={false} title="Nhãn bạn đã gán gần đây" rowKey="item_id" loading={!rows} dataSource={rows ?? []} size="small" unit="mục"
+        filters={[{ key: 'q', type: 'search', placeholder: 'Tìm trong bình luận', width: 220 }, { key: 'label', type: 'select', placeholder: 'Nhãn', options: labels.map((l) => ({ value: l, label: l })), width: 160 }]}
+        match={(r, f) => textMatch(f.q, r.clean_text) && (!f.label || r.label === f.label)}
         columns={[
           { title: 'Bình luận (đã che PII)', dataIndex: 'clean_text' },
           { title: 'Nhãn', dataIndex: 'label', width: 180, render: (v, r) => (
@@ -148,7 +151,7 @@ function Stats({ task }: { task: LabelTask }) {
       </Card>
       <Card size="small" title="Độ đồng thuận giữa người gán (Cohen's kappa, trên phần chung, bỏ mục 'Bỏ qua')">
         {!st.pairs.length ? <EmptyHint>Cần ít nhất 2 người cùng gán phần chung.</EmptyHint> : (
-          <Table size="small" pagination={false} rowKey={(r) => `${r.a}-${r.b}`} dataSource={st.pairs} columns={[
+          <DataTable bordered={false} size="small" rowKey={(r) => `${r.a}-${r.b}`} dataSource={st.pairs} unit="cặp" columns={[
             { title: 'Người gán', render: (_, r) => `${r.a} – ${r.b}` },
             { title: 'Số mục chung', dataIndex: 'n', align: 'right' },
             { title: 'Tỉ lệ trùng', dataIndex: 'agreement', align: 'right', render: pct },
@@ -158,7 +161,8 @@ function Stats({ task }: { task: LabelTask }) {
         <Text type="secondary">Đề xuất: kappa ≥ 0,6 mới dùng nhãn để huấn luyện; thấp hơn thì thống nhất lại hướng dẫn gán nhãn.</Text>
       </Card>
       <Card size="small" title="Tiến độ từng người">
-        <Table size="small" pagination={false} rowKey="username" dataSource={st.annotators} columns={[
+        <DataTable bordered={false} size="small" rowKey="username" dataSource={st.annotators} unit="người"
+          filters={[{ key: 'q', type: 'search', placeholder: 'Tìm người gán', width: 200 }]} match={(r, f) => textMatch(f.q, r.username)} columns={[
           { title: 'Người gán', dataIndex: 'username' },
           { title: 'Đã gán', dataIndex: 'labeled', align: 'right' },
           { title: 'Bỏ qua', dataIndex: 'skipped', align: 'right' },
@@ -252,7 +256,7 @@ function Manage({ task }: { task: LabelTask }) {
           <Space direction="vertical" style={{ marginTop: 12, width: '100%' }}>
             {gold.warnings.map((w) => <Alert key={w} type="warning" showIcon message={w} />)}
             {gold.installed && <Alert type="success" showIcon message={`Đã thay ${gold.installed.installed_to}`} description={`Sao lưu: ${gold.installed.backup ?? '—'}. Tiếp theo: ${gold.installed.next}`} />}
-            <Table size="small" pagination={false} rowKey="split" dataSource={Object.entries(gold.splits).map(([split, v]) => ({ split, ...v }))} columns={[
+            <DataTable bordered={false} size="small" rowKey="split" dataSource={Object.entries(gold.splits).map(([split, v]) => ({ split, ...v }))} columns={[
               { title: 'Phần', dataIndex: 'split' },
               { title: 'Số câu', dataIndex: 'rows', align: 'right' },
               { title: 'Nhãn quan điểm', dataIndex: 'sentiment_labels', render: (v: Record<string, number>) => Object.entries(v).map(([l, n]) => `${l} ${n}`).join(', ') || '—' },

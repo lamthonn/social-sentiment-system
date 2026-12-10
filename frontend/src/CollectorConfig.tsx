@@ -11,12 +11,12 @@ import {
   Select,
   Space,
   Switch,
-  Table,
   Tag,
   Typography,
   message,
 } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
+import DataTable, { textMatch } from './DataTable'  // (Nam, T-58) bảng dùng chung
 import {
   api,
   modelApi,
@@ -216,12 +216,20 @@ function SearchQueriesPanel({ dataset }: { dataset: Dataset }) {
 
   return (
     <div>
-      <Space style={{ marginBottom: 16 }}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          Thêm từ khóa
-        </Button>
-      </Space>
-      <Table rowKey="id" columns={columns} dataSource={data} loading={loading} pagination={false} scroll={{ x: true }} />
+      <DataTable<SearchQuery>
+        bordered={false}
+        rowKey="id"
+        columns={columns}
+        dataSource={data}
+        loading={loading}
+        unit="từ khóa"
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>Thêm từ khóa</Button>}
+        filters={[
+          { key: 'q', type: 'search', placeholder: 'Tìm từ khóa', width: 240 },
+          { key: 'enabled', type: 'select', placeholder: 'Trạng thái', width: 150, options: [{ value: 'on', label: 'Đang bật' }, { value: 'off', label: 'Đang tắt' }] },
+        ]}
+        match={(r, f) => textMatch(f.q, r.query) && (!f.enabled || (f.enabled === 'on') === r.enabled)}
+      />
       <Modal
         title={editing ? 'Sửa từ khóa' : 'Thêm từ khóa'}
         open={modalOpen}
@@ -359,12 +367,20 @@ function TrackedVideosPanel({ dataset }: { dataset: Dataset }) {
 
   return (
     <div>
-      <Space style={{ marginBottom: 16 }}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          Thêm video
-        </Button>
-      </Space>
-      <Table rowKey="id" columns={columns} dataSource={data} loading={loading} pagination={false} scroll={{ x: true }} />
+      <DataTable<TrackedVideo>
+        bordered={false}
+        rowKey="id"
+        columns={columns}
+        dataSource={data}
+        loading={loading}
+        unit="video"
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>Thêm video</Button>}
+        filters={[
+          { key: 'q', type: 'search', placeholder: 'Tìm mã video / ghi chú', width: 240 },
+          { key: 'enabled', type: 'select', placeholder: 'Trạng thái', width: 150, options: [{ value: 'on', label: 'Đang bật' }, { value: 'off', label: 'Đang tắt' }] },
+        ]}
+        match={(r, f) => textMatch(f.q, r.video_id, r.label) && (!f.enabled || (f.enabled === 'on') === r.enabled)}
+      />
       <Modal
         title={editing ? 'Sửa video theo dõi' : 'Thêm video theo dõi'}
         open={modalOpen}
@@ -497,12 +513,20 @@ function TrackedChannelsPanel({ dataset }: { dataset: Dataset }) {
 
   return (
     <div>
-      <Space style={{ marginBottom: 16 }}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          Thêm kênh
-        </Button>
-      </Space>
-      <Table rowKey="id" columns={columns} dataSource={data} loading={loading} pagination={false} scroll={{ x: true }} />
+      <DataTable<TrackedChannel>
+        bordered={false}
+        rowKey="id"
+        columns={columns}
+        dataSource={data}
+        loading={loading}
+        unit="kênh"
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>Thêm kênh</Button>}
+        filters={[
+          { key: 'q', type: 'search', placeholder: 'Tìm kênh / ghi chú', width: 240 },
+          { key: 'enabled', type: 'select', placeholder: 'Trạng thái', width: 150, options: [{ value: 'on', label: 'Đang bật' }, { value: 'off', label: 'Đang tắt' }] },
+        ]}
+        match={(r, f) => textMatch(f.q, r.channel_id, r.label) && (!f.enabled || (f.enabled === 'on') === r.enabled)}
+      />
       <Modal
         title={editing ? 'Sửa kênh theo dõi' : 'Thêm kênh theo dõi'}
         open={modalOpen}

@@ -121,16 +121,20 @@ def latest_trends_run(s, prefer: str = "real") -> PipelineRun | None:
     return None
 
 
-def step_predict(by: str = "cli", dataset: str = "predict") -> None:
-    """PL-07: gán nhãn quan điểm (BT-01) và cảm xúc (BT-03) bằng mô hình đang được chọn, cho bộ `dataset`."""
-    from models.sentiment.predict import load_selected
+def step_predict(by: str = "cli", dataset: str = "predict", runs: dict[str, str] | None = None) -> None:
+    """PL-07: gán nhãn quan điểm (BT-01) và cảm xúc (BT-03) cho bộ `dataset`.
+    Mặc định dùng mô hình đang được chọn; `runs` = {task: run_code} để chạy bằng mô hình khác (Nam, T-58, đề xuất)."""
+    from models.sentiment.predict import load_run, load_selected
 
     ds = datasets.get(dataset)
     CleanPost, AnalysisResult = ds.CleanPost, ds.AnalysisResult
     with pipeline_run("predict", by) as run:
         run.info["dataset"] = dataset
         for task in ("sentiment", "emotion"):
-            pred = load_selected(task)
+            code = (runs or {}).get(task)
+            if code and not code.startswith(f"{task}-"):
+                raise ValueError(f"{code} không phải mô hình {task}")
+            pred = load_run(code) if code else load_selected(task)
             if pred is None:
                 run.info[task] = "chưa có mô hình được chọn - chạy: python -m pipeline train"
                 continue
@@ -150,7 +154,7 @@ def step_predict(by: str = "cli", dataset: str = "predict") -> None:
                     s.commit()
                     done += len(rows)
             run.records_out += done
-            run.info[task] = {"model": pred.run_code, "labeled": done}
+            run.info[task] = {"model": pred.run_code, "labeled": done, "default": not code}
 
 
 def _selected_model_name(s, task: str) -> str | None:

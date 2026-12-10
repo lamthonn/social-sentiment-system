@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Card, Col, Row, Segmented, Select, Space, Spin, Statistic, Typography } from 'antd'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { dashboardApi, type DashboardSummary, type DataSource } from './api'
+import { predictApi, type DashboardSummary, type DataSource, type ModelChoice } from './api'
 import { EMOTION_COLOR, EMOTION_ORDER, EmptyHint, SENTIMENT_COLOR, SENTIMENT_ORDER, fmtTime, pct } from './ui'
 
 const { Text } = Typography
+const NO_CHOICE: ModelChoice = {}  // (Nam, T-58) mặc định = mô hình đang dùng
 
-export default function Dashboard() {
+export default function Dashboard({ choice = NO_CHOICE }: { choice?: ModelChoice }) {
   const [days, setDays] = useState(30)
   const [category, setCategory] = useState<string | undefined>()
   const [source, setSource] = useState<DataSource>('real')
@@ -15,8 +16,8 @@ export default function Dashboard() {
 
   useEffect(() => {
     setError(null)
-    dashboardApi.summary(days, category, source).then(setData).catch((e) => setError(e.message))
-  }, [days, category, source])
+    predictApi.summary(days, category, source, choice).then(setData).catch((e) => setError(e.message))
+  }, [days, category, source, choice])  // (Nam, T-58) xem kết quả theo mô hình chọn
 
   const daily = useMemo(() => pivot(data?.series.sentiment ?? []), [data])
   const byCategory = useMemo(() => {
